@@ -1702,8 +1702,6 @@ class ArrowTable(ScrollView, can_focus=True):
         except Exception:
             # Arrow and driver errors can include the private cell contents.
             self.notify("Could not copy the cell.", severity="error")
-        else:
-            self.notify("Copy request sent", timeout=2)
 
     def action_select_cursor(self) -> None:
         """Confirm the cell or row currently under the cursor."""

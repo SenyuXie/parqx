@@ -6,7 +6,6 @@ from unittest.mock import patch
 import pyarrow as pa
 import pytest
 from textual.app import App
-from textual.widgets import Static
 
 from parqx.data.view import DataPage, PageCache
 from parqx.tui.app import Parqx
@@ -51,8 +50,7 @@ async def test_copy_full_cell_preserves_the_inspected_value(
         assert browser.display
         assert browser.reader.text == "row 0\n" + "read me\n" * 60
         assert browser.reader.scroll_y == position
-        toast = app.query_one("Toast.-information", Static)
-        assert "Copy request sent" in str(toast.render())
+        assert not app.query("Toast")
 
 
 async def test_copy_shortcut_requires_an_enabled_cell_cursor(
