@@ -58,6 +58,9 @@ These display shortcuts apply while a table has focus.
 | `z` | Toggle zebra striping                          |
 | `c` | Cycle cursor type (cell → row → column → none) |
 | `v` | Show or hide the selected value sidebar        |
+| `y` | Copy the full cell value (requires OSC 52)     |
+
+Copy supports scalars and hex-encoded binary up to 1 MiB of UTF-8 text.
 
 ### Value browser
 
