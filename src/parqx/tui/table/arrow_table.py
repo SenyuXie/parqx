@@ -39,6 +39,7 @@ from parqx.config import CursorType as CursorType
 from parqx.data.view import DataPage, PageCache
 from parqx.tui.cell_formatter import CellFormatter, ContainerPreview
 from parqx.tui.table.column_layout import Column, ColumnLayout
+from parqx.tui.values.scalar import CellCopyError, clipboard_text
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,7 @@ class ArrowTable(ScrollView, can_focus=True):
         Binding("i", "toggle('show_row_index')", "Index"),
         Binding("z", "toggle('zebra_stripes')", "Zebra"),
         Binding("c", "cycle_cursor_type", "Cursor"),
+        Binding("y", "copy_cell", "Copy"),
         Binding("enter", "select_cursor", "Select", show=False),
         Binding("up", "cursor_up", "Cursor up", show=False),
         Binding("down", "cursor_down", "Cursor down", show=False),
@@ -181,6 +183,7 @@ class ArrowTable(ScrollView, can_focus=True):
     | i         | Toggle the row-index column.                 |
     | z         | Toggle zebra striping.                       |
     | c         | Cycle through the cursor modes.              |
+    | y         | Copy the value under the cell cursor.        |
     | enter     | Select cells under the cursor.               |
     | up        | Move the cursor up.                          |
     | down      | Move the cursor down.                        |
@@ -294,9 +297,9 @@ class ArrowTable(ScrollView, can_focus=True):
     """Show/hide the row index column containing zero-based row numbers."""
     zebra_stripes = Reactive(False)
     """Apply alternating styles, arrowtable--even-row and arrowtable--odd-row, to create a zebra effect."""
-    show_cursor = Reactive(True)
+    show_cursor = Reactive(True, bindings=True)
     """Show/hide both the keyboard and hover cursor."""
-    cursor_type: Reactive[CursorType] = Reactive[CursorType]("cell")
+    cursor_type: Reactive[CursorType] = Reactive[CursorType]("cell", bindings=True)
     """The type of the cursor of the `ArrowTable`."""
     cell_padding = Reactive(1)
     """Horizontal padding between cells, applied on each side of each cell."""
@@ -673,6 +676,8 @@ class ArrowTable(ScrollView, can_focus=True):
         self._show_hover_cursor = False
         self.cursor_coordinate = Coordinate(0, 0)
         self.hover_coordinate = Coordinate(0, 0)
+        if self.is_attached and self.has_focus:
+            self.refresh_bindings()
         if self.is_mounted:
             self.scroll_to(x=0, y=0, animate=False, force=True)
         self.refresh(layout=True)
@@ -1674,6 +1679,29 @@ class ArrowTable(ScrollView, can_focus=True):
             self._scroll_cursor_into_view(animate=True)
         else:
             super().action_scroll_left()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Offer copying only when the cursor targets a single cell."""
+        if action == "copy_cell":
+            return (
+                self.show_cursor
+                and self.cursor_type == "cell"
+                and self.is_valid_coordinate(self.cursor_coordinate)
+            )
+        return super().check_action(action, parameters)
+
+    def action_copy_cell(self) -> None:
+        """Send the current cell to the clipboard without selecting it."""
+        try:
+            text = clipboard_text(self.get_cell_at(self.cursor_coordinate))
+            self.app.copy_to_clipboard(text)  # pyright: ignore[reportUnknownMemberType]
+        except CellNotLoadedError:
+            self.notify("Retry after the cell loads.", severity="warning")
+        except CellCopyError as error:
+            self.notify(str(error), severity="warning")
+        except Exception:
+            # Arrow and driver errors can include the private cell contents.
+            self.notify("Could not copy the cell.", severity="error")
 
     def action_select_cursor(self) -> None:
         """Confirm the cell or row currently under the cursor."""
