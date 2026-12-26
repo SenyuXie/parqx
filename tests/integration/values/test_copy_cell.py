@@ -55,7 +55,7 @@ async def test_copy_full_cell_preserves_the_inspected_value(
         assert "Copy request sent" in str(toast.render())
 
 
-async def test_copy_shortcut_is_only_active_on_a_visible_cell(
+async def test_copy_shortcut_requires_an_enabled_cell_cursor(
     small_parquet: Path,
 ) -> None:
     app = Parqx([small_parquet])
@@ -154,25 +154,15 @@ async def test_terminal_write_failure_does_not_report_success(
         assert table.has_focus
 
 
-async def test_scrolling_past_the_cell_hides_copy_until_it_returns(
-    paged_values_parquet: Path,
-) -> None:
+async def test_scrolling_keeps_the_copy_target(paged_values_parquet: Path) -> None:
     app = Parqx([paged_values_parquet])
     async with app.run_test(size=(60, 16)) as pilot:
         table = await wait_for_source_table(app, pilot)
         table.focus()
+        await wait_for(lambda: table.has_focus, pilot)
 
-        def shows_copy() -> bool:
-            return any("Copy" in str(key.render()) for key in app.query("FooterKey"))
-
-        await wait_for(shows_copy, pilot)
-        app.copy_to_clipboard("previous")
-        for x, y in [(0, 1), (12, 0)]:
-            table.scroll_to(x=x, y=y, animate=False, immediate=True)
-            await pilot.press("y")
-            assert app.clipboard == "previous"
-            await wait_for(lambda: not shows_copy(), pilot)
-            table.scroll_to(x=0, y=0, animate=False, immediate=True)
-            await wait_for(shows_copy, pilot)
+        table.scroll_to(y=5, animate=False, immediate=True)
+        assert table.scroll_y > table.cursor_row
         await pilot.press("y")
         assert app.clipboard == "0"
+        assert table.scroll_y == 5
