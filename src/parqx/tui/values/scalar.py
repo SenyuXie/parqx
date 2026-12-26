@@ -8,6 +8,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 _MAX_COPY_BYTES = 1_048_576
+_STRING_SCALARS = (pa.StringScalar, pa.LargeStringScalar, pa.StringViewScalar)
 
 
 class CellCopyError(ValueError):
@@ -69,7 +70,7 @@ def clipboard_text(value: pa.Scalar) -> str:
     value, metadata = scalar_leaf(value)
     if not value.is_valid:
         return "null"
-    if isinstance(value, (pa.StringScalar, pa.LargeStringScalar, pa.StringViewScalar)):
+    if isinstance(value, _STRING_SCALARS):
         _check_copy_size(len(value.as_buffer()))
         return cast(str, value.as_py())
     if isinstance(
@@ -100,14 +101,9 @@ def read_scalar(value: pa.Scalar) -> ScalarContent:
     an unsupported-type message.
     """
     value, metadata = scalar_leaf(value)
-    data_type = value.type
     if not value.is_valid:
         return ScalarContent("null", metadata, "muted")
-    if (
-        pa.types.is_string(data_type)
-        or pa.types.is_large_string(data_type)
-        or pa.types.is_string_view(data_type)
-    ):
+    if isinstance(value, _STRING_SCALARS):
         text: str = value.as_py()
         metadata += f" · {len(text):,} characters"
         return ScalarContent(text or '""', metadata, "string")

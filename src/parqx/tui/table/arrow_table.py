@@ -297,10 +297,12 @@ class ArrowTable(ScrollView, can_focus=True):
     """Show/hide the row index column containing zero-based row numbers."""
     zebra_stripes = Reactive(False)
     """Apply alternating styles, arrowtable--even-row and arrowtable--odd-row, to create a zebra effect."""
-    show_cursor = Reactive(True, bindings=True)
+    show_cursor = Reactive(True)
     """Show/hide both the keyboard and hover cursor."""
-    cursor_type: Reactive[CursorType] = Reactive[CursorType]("cell", bindings=True)
+    cursor_type: Reactive[CursorType] = Reactive[CursorType]("cell")
     """The type of the cursor of the `ArrowTable`."""
+    _copy_in_footer = Reactive(False, repaint=False, bindings=True)
+    """Refresh the footer only on visibility changes. Keypresses check live geometry."""
     cell_padding = Reactive(1)
     """Horizontal padding between cells, applied on each side of each cell."""
 
@@ -676,8 +678,6 @@ class ArrowTable(ScrollView, can_focus=True):
         self._show_hover_cursor = False
         self.cursor_coordinate = Coordinate(0, 0)
         self.hover_coordinate = Coordinate(0, 0)
-        if self.is_attached and self.has_focus:
-            self.refresh_bindings()
         if self.is_mounted:
             self.scroll_to(x=0, y=0, animate=False, force=True)
         self.refresh(layout=True)
@@ -924,6 +924,8 @@ class ArrowTable(ScrollView, can_focus=True):
         if self._require_update_dimensions:
             self._require_update_dimensions = False
             self._update_dimensions()
+        if self.has_focus and self.is_attached:
+            self._copy_in_footer = self._cell_cursor_visible()
 
     def refresh_coordinate(self, coordinate: Coordinate) -> Self:
         """Refresh the cell at a coordinate.
@@ -1680,14 +1682,17 @@ class ArrowTable(ScrollView, can_focus=True):
         else:
             super().action_scroll_left()
 
+    def _cell_cursor_visible(self) -> bool:
+        if not self.show_cursor or self.cursor_type != "cell":
+            return False
+        cell = self._get_cell_region(self.cursor_coordinate)
+        viewport = self.scrollable_content_region.at_offset(self.scroll_offset)
+        return bool(cell.intersection(viewport.shrink(self._get_fixed_offset())))
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Offer copying only when the cursor targets a single cell."""
         if action == "copy_cell":
-            return (
-                self.show_cursor
-                and self.cursor_type == "cell"
-                and self.is_valid_coordinate(self.cursor_coordinate)
-            )
+            return self._cell_cursor_visible()
         return super().check_action(action, parameters)
 
     def action_copy_cell(self) -> None:
