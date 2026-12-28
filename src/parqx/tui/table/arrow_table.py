@@ -634,11 +634,7 @@ class ArrowTable(ScrollView, can_focus=True):
         if widths_changed:
             self._require_update_dimensions = True
             if self._unmeasured_jump is not None:
-                # Re-align after measuring the first page unless the user scrolled on.
-                column, offset = self._unmeasured_jump
-                self._unmeasured_jump = None
-                if self.scroll_x == offset:
-                    self._align_column(column)
+                self.call_after_refresh(self._realign_first_page)
         self._update_count += 1
         self._clear_render_caches()
         self.refresh(layout=widths_changed)
@@ -846,15 +842,14 @@ class ArrowTable(ScrollView, can_focus=True):
 
     def _clamp_cursor_coordinate(self, coordinate: Coordinate) -> Coordinate:
         """Clamp a coordinate such that it falls within the boundaries of the table."""
-        # Empty table: no valid cell exists. Return Coordinate(0, 0) as a sentinel —
-        # downstream paths (get_cell_at / _post_selected_message)
-        # already guard with is_valid_coordinate / row_count == 0, so an out-of-bounds
-        # cursor here is harmless. Avoids clamp(value, 0, -1) which has no contract.
-        if self.row_count == 0 or self.column_count == 0:
+        # A column cursor can highlight a header even when there are no data rows.
+        if not self.column_count or (
+            not self.row_count and self.cursor_type != "column"
+        ):
             return Coordinate(0, 0)
 
         row, column = coordinate
-        row = clamp(row, 0, self.row_count - 1)
+        row = clamp(row, 0, max(0, self.row_count - 1))
         column = clamp(column, 0, self.column_count - 1)
         return Coordinate(row, column)
 
@@ -1712,6 +1707,13 @@ class ArrowTable(ScrollView, can_focus=True):
         self._column_search = JumpToColumn(self.data.schema)
         self.app.push_screen(self._column_search, self._jump_to_column)  # pyright: ignore[reportUnknownMemberType]
 
+    @property
+    def _cursor_tracks_column(self) -> bool:
+        return self.show_cursor and (
+            self.cursor_type == "column"
+            or (self.cursor_type == "cell" and self.row_count > 0)
+        )
+
     def _jump_to_column(self, column: int | None) -> None:
         if self._column_search is None:
             return  # The result changed before the choice was delivered.
@@ -1719,11 +1721,7 @@ class ArrowTable(ScrollView, can_focus=True):
         if column is None:
             return
         self._set_hover_cursor(False)
-        if (
-            self.show_cursor
-            and self.row_count
-            and self.cursor_type in ("cell", "column")
-        ):
+        if self._cursor_tracks_column:
             # A jump controls horizontal alignment without scrolling the row.
             self.set_reactive(
                 ArrowTable.cursor_coordinate, Coordinate(self.cursor_row, column)
@@ -1734,12 +1732,19 @@ class ArrowTable(ScrollView, can_focus=True):
             self._unmeasured_jump = column, self.scroll_x
 
     def _align_column(self, column: int) -> None:
-        if self._require_update_dimensions:
-            self._update_dimensions()
-            self._require_update_dimensions = False
         layout = self._get_column_layout()
         x, _ = layout.get_column_bounds(column)
         self.scroll_to(x=x - layout.index_width, animate=False, force=True)
+
+    def _realign_first_page(self) -> None:
+        """Respect later navigation once measured widths and scrollbars settle."""
+        if self._unmeasured_jump is not None:
+            column, offset = self._unmeasured_jump
+            self._unmeasured_jump = None
+            if self.scroll_x == offset:
+                self._align_column(
+                    self.cursor_column if self._cursor_tracks_column else column
+                )
 
     def action_copy_cell(self) -> None:
         """Send the current cell to the clipboard without selecting it."""

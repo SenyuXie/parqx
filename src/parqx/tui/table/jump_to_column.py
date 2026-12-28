@@ -1,6 +1,5 @@
 """Find a top-level column in the current table's schema."""
 
-import re
 from typing import ClassVar
 
 import pyarrow as pa
@@ -17,6 +16,8 @@ from textual.screen import ModalScreen
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widgets import Input
+
+from parqx.tui.cell_formatter import escape_controls
 
 
 class ColumnMatches(ScrollView, can_focus=False):
@@ -47,54 +48,61 @@ class ColumnMatches(ScrollView, can_focus=False):
     def filter_names(self, query: str) -> None:
         """Start at the first match in schema order."""
         needle = query.casefold()
-        self.matches = [i for i, name in enumerate(self._names) if needle in name]
-        self.highlighted = 0
-        self.virtual_size = Size(1, max(1, len(self.matches)))
+        self._matches = [i for i, name in enumerate(self._names) if needle in name]
+        self._highlighted = 0
+        self.virtual_size = Size(1, max(1, len(self._matches)))
         self.scroll_to(y=0, animate=False)
         self.refresh()
 
+    @property
+    def highlighted_column(self) -> int | None:
+        """Original schema position of the selected match, if any."""
+        return self._matches[self._highlighted] if self._matches else None
+
     def move(self, delta: int) -> None:
         """Move the highlight while the filter keeps keyboard focus."""
-        if self.matches:
-            self.highlighted = max(
-                0, min(self.highlighted + delta, len(self.matches) - 1)
+        if self._matches:
+            self._highlighted = max(
+                0, min(self._highlighted + delta, len(self._matches) - 1)
             )
-            self.scroll_to_region(
-                Region(0, self.highlighted, 1, 1), animate=False, immediate=True
-            )
+            self._reveal_highlight()
             self.refresh()
+
+    def on_resize(self) -> None:
+        """Keep the highlighted result visible when the terminal shrinks."""
+        self._reveal_highlight()
+
+    def _reveal_highlight(self) -> None:
+        self.scroll_to_region(
+            Region(0, self._highlighted, 1, 1), animate=False, immediate=True
+        )
 
     def render_line(self, y: int) -> Strip:
         """Render one candidate in the viewport."""
         width = self.scrollable_content_region.width
         line = self.scroll_offset.y + y
-        if not self.matches and line == 0:
+        if not self._matches and line == 0:
             style = self.rich_style + Style(dim=True)
             return Strip([Segment(" No matching columns", style)]).adjust_cell_length(
                 width, style
             )
-        if line >= len(self.matches):
+        if line >= len(self._matches):
             return Strip.blank(width, self.rich_style)
-        index = self.matches[line]
+        index = self._matches[line]
         field = self.schema[index]
         style = self.rich_style + Style(meta={"jump_column": index})
-        if line == self.highlighted:
+        if line == self._highlighted:
             style += self.get_component_rich_style("column-matches--highlighted")
         dim = style + Style(dim=True)
         number = f" {index + 1:>{len(str(len(self.schema)))}}  "
-        name = Text(_single_line(field.name))
+        name = Text(escape_controls(field.name))
         name.truncate(max(0, width - len(number)), overflow="ellipsis")
-        kind = _single_line(str(field.type))
+        kind = escape_controls(str(field.type))
         gap = width - len(number) - name.cell_len - cell_len(kind) - 1
         parts = [Segment(number, dim), Segment(name.plain, style)]
         if gap >= 2:
             parts.append(Segment(" " * gap + kind, dim))
         return Strip(parts).adjust_cell_length(width, style)
-
-
-def _single_line(label: str) -> str:
-    """Keep control characters in schema labels out of the terminal."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", lambda m: f"\\x{ord(m[0]):02x}", label)
 
 
 class JumpToColumn(ModalScreen[int]):
@@ -155,8 +163,8 @@ class JumpToColumn(ModalScreen[int]):
 
     @on(Input.Submitted)
     def _confirm(self) -> None:
-        if self.results.matches:
-            self.dismiss(self.results.matches[self.results.highlighted])
+        if (column := self.results.highlighted_column) is not None:
+            self.dismiss(column)
 
     def on_click(self, event: events.Click) -> None:
         """Accept the clicked candidate, including after scrolling."""

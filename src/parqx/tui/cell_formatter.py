@@ -14,6 +14,13 @@ from rich.cells import cell_len
 from rich.text import Text
 
 
+def escape_controls(text: str) -> str:
+    """Make terminal instructions visible without interpreting them."""
+    return re.sub(
+        r"[\x00-\x1f\x7f-\x9f]", lambda match: f"\\x{ord(match.group()):02x}", text
+    )
+
+
 def quote_json_string(value: str) -> str:
     """Return a JSON string literal as terminal display text."""
     return orjson.dumps(value).decode("utf-8")

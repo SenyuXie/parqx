@@ -18,19 +18,13 @@ from typing import Literal, cast
 import pyarrow as pa
 from rich.cells import cell_len, split_graphemes
 
+from parqx.tui.cell_formatter import escape_controls
 from parqx.tui.values.node import ValueNode
 from parqx.tui.values.scalar import read_scalar, scalar_leaf
 
 _INDEX_ROWS = 128
 _DECODE_BYTES = 4096
 _TOKENS = re.compile(r"[^\x00-\x1f\x7f-\x9f]+|[\x00-\x1f\x7f-\x9f]")
-
-
-def _escape_controls(text: str) -> str:
-    """Make terminal instructions visible without interpreting them."""
-    return re.sub(
-        r"[\x00-\x1f\x7f-\x9f]", lambda match: f"\\x{ord(match.group()):02x}", text
-    )
 
 
 @dataclass(frozen=True)
@@ -268,7 +262,7 @@ class ScalarDocument:
                     yield _TextRow(start, offset, line)
                     start, line, cells = offset, "", 0
                 continue
-            size = cell_len(_escape_controls(grapheme))
+            size = cell_len(escape_controls(grapheme))
             size = 4 - cells % 4 if grapheme == "\t" else size
             byte_count = len(grapheme.encode("utf-8"))
             if (cells and cells + size > self.width) or (
@@ -360,7 +354,7 @@ class ScalarDocument:
         if columns is None:
             text = self.raw_line(index).rstrip("\r\n")
             if "\t" not in text:
-                return _escape_controls(text)
+                return escape_controls(text)
             parts: list[str] = []
             cells = 0
             for index, part in enumerate(text.split("\t")):
@@ -368,7 +362,7 @@ class ScalarDocument:
                     size = 4 - cells % 4
                     parts.append(" " * size)
                     cells += size
-                part = _escape_controls(part)
+                part = escape_controls(part)
                 parts.append(part)
                 cells += cell_len(part)
             return "".join(parts)

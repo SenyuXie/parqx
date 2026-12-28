@@ -1,10 +1,13 @@
 """Jump to a data column by name in the focused table."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pyarrow as pa
 import pytest
 from textual.app import App
+from textual.pilot import Pilot
 from textual.widgets import Input
 
 from parqx.data.view import DataPage, PageCache
@@ -13,6 +16,16 @@ from parqx.tui.table.arrow_table import ArrowTable, CursorType
 from parqx.tui.table.jump_to_column import ColumnMatches
 from parqx.tui.table.view import TableView
 from tests.helpers import open_query, run_query, wait_for, wait_for_source_table
+
+
+@asynccontextmanager
+async def mounted_table(table: ArrowTable) -> AsyncGenerator[Pilot[None], None]:
+    app = App[None]()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.mount(table)
+        table.focus()
+        await wait_for(lambda: table.has_focus and table.size.width > 0, pilot)
+        yield pilot
 
 
 async def test_file_jump_filters_without_moving_or_replacing_the_inspected_value(
@@ -70,11 +83,7 @@ async def test_sql_jump_distinguishes_duplicate_columns_and_ignores_nested_names
 @pytest.mark.parametrize("mode", ["cell", "column", "row", "none"])
 async def test_jump_aligns_left_without_changing_row_or_mode(mode: CursorType) -> None:
     table = ArrowTable(pa.table({f"col_{i:02}": [1, 2] for i in range(30)}))
-    app = App[None]()
-    async with app.run_test(size=(80, 24)) as pilot:
-        await app.mount(table)
-        table.focus()
-        await wait_for(lambda: table.has_focus and table.max_scroll_x > 0, pilot)
+    async with mounted_table(table) as pilot:
         table.move_cursor(row=1)
         table.cursor_type = mode
         await pilot.press("/", "1", "4", "enter")
@@ -100,7 +109,7 @@ async def test_no_match_recovery_and_click_use_the_filtered_positions(
         assert choices.render_line(0).text.strip() == "No matching columns"
         assert table.cursor_column == 0
         await pilot.press("backspace")
-        assert choices.highlighted == 0
+        assert choices.highlighted_column == 1
         assert choices.render_line(0).text.split()[:2] == ["2", "name"]
         assert await pilot.click(choices, offset=(5, 1))
         assert table.has_focus
@@ -117,6 +126,12 @@ async def test_empty_result_needs_visible_headers_and_at_least_one_column(
         await pilot.press("/", "2", "9", "enter")
         assert table.cursor_coordinate == (0, 0)
         assert "field_29" in table.render_line(0).text
+        table.cursor_type = "column"
+        await pilot.press("/", "1", "5", "enter")
+        assert table.cursor_column == 15
+        assert table.render_line(0).text.split()[0] == "field_15"
+        await pilot.press("right")
+        assert table.cursor_column == 16
         await pilot.press("h", "/")
         assert not app.screen.is_modal
         assert "slash" not in app.active_bindings
@@ -128,40 +143,37 @@ async def test_empty_result_needs_visible_headers_and_at_least_one_column(
         assert "slash" not in app.active_bindings
 
 
-@pytest.mark.parametrize("scroll_away", [False, True])
-async def test_first_page_preserves_horizontal_navigation(scroll_away: bool) -> None:
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [((), "field_13"), (("home",), "field_0"), (("right", "right"), "field_15")],
+)
+async def test_first_page_preserves_horizontal_navigation(
+    keys: tuple[str, ...], expected: str
+) -> None:
     data = pa.table(
         {f"field_{i}": ["a much longer string than the header"] for i in range(25)}
     )
     table = ArrowTable(PageCache(data.schema, 1, cache_bytes=4096))
-    app = App[None]()
-    async with app.run_test(size=(80, 24)) as pilot:
-        await app.mount(table)
-        table.focus()
-        await wait_for(lambda: table.has_focus and table.max_scroll_x > 0, pilot)
+    async with mounted_table(table) as pilot:
         await pilot.press("/", "1", "3", "enter")
         assert table.render_line(0).text.split()[0] == "field_13"
-        if scroll_away:
-            await pilot.press("home")
+        if keys:
+            await pilot.press(*keys)
         table.accept_page(DataPage(0, data))
         await pilot.pause()
-        assert table.render_line(0).text.split()[0] == (
-            "field_0" if scroll_away else "field_13"
-        )
+        assert expected in table.render_line(0).text.split()
 
 
 async def test_wide_schema_scroll_filter_reset_and_jump_without_loaded_rows() -> None:
     names = [f"reading_{i:04}" for i in range(5000)]
     schema = pa.schema([(name, pa.int64()) for name in names])
     table = ArrowTable(PageCache(schema, 1, cache_bytes=4096))
-    app = App[None]()
-    async with app.run_test(size=(80, 24)) as pilot:
-        await app.mount(table)
-        table.focus()
-        await wait_for(lambda: table.has_focus and table.max_scroll_x > 0, pilot)
+    async with mounted_table(table) as pilot:
         await pilot.press("/", *(["down"] * 13))
-        choices = app.screen.query_one(ColumnMatches)
+        choices = pilot.app.screen.query_one(ColumnMatches)
         assert choices.scroll_y > 0
+        assert "reading_0013" in choices.render_line(choices.size.height - 1).text
+        await pilot.resize_terminal(60, 18)
         assert "reading_0013" in choices.render_line(choices.size.height - 1).text
         await pilot.press("4", "5", "6", "7")
         assert choices.render_line(0).text.split() == ["4568", "reading_4567", "int64"]
@@ -182,3 +194,16 @@ async def test_slash_belongs_to_the_table_only(small_parquet: Path) -> None:
         await pilot.press("1", "/", "2")
         assert query.editor.text == "1/2"
         assert not app.screen.is_modal
+
+
+async def test_first_page_accounts_for_new_scrollbars_at_the_right_edge() -> None:
+    data = pa.table(
+        {"first": ["a" * 45] * 23, "second": ["b" * 45] * 23, "z": [1] * 23}
+    )
+    table = ArrowTable(PageCache(data.schema, 23, cache_bytes=4096))
+    async with mounted_table(table) as pilot:
+        await pilot.press("/", "z", "enter")
+        assert table.cursor_column == 2
+        table.accept_page(DataPage(0, data))
+        await pilot.pause()
+        assert table.scroll_x == table.max_scroll_x > 0
