@@ -274,3 +274,50 @@ async def test_failure_notifies_and_allows_retry(small_parquet: Path) -> None:
             assert (
                 query.query_one(ArrowTable).get_cell_at(Coordinate(0, 0)).as_py() == 42
             )
+
+
+@pytest.mark.parametrize(
+    "outcome", ["replacement", "under-palette", "failure", "other-workspace"]
+)
+async def test_only_replacing_the_search_result_dismisses_column_search(
+    small_parquet: Path, outcome: str
+) -> None:
+    app = Parqx([small_parquet])
+    async with app.run_test() as pilot:
+        query = await open_query(app, pilot)
+        query.editor.load_text("SELECT 1 AS first, 2 AS second")
+        await press_run_button(query, pilot)
+        await wait_for(lambda: query.table is not None and not query.running, pilot)
+        table = query.query_one(ArrowTable)
+        other = outcome == "other-workspace"
+        running = await open_query(app, pilot) if other else query
+        running.editor.load_text(
+            "SELECT missing" if outcome == "failure" else "SELECT 42 AS answer"
+        )
+        with paused_sql() as (started, release):
+            await press_run_button(running, pilot)
+            await wait_for(started.is_set, pilot)
+            if other:
+                await select_tab(app.query_one(TabbedContent), "query-1", pilot)
+            table.focus()
+            await pilot.press("/", "s", "e", "c")
+            picker = app.screen
+            assert picker.is_modal
+            if outcome == "under-palette":
+                await pilot.press("ctrl+p")
+            active_screen = app.screen
+            release.set()
+            await wait_for(lambda: not running.running, pilot)
+            if outcome == "under-palette":
+                assert app.screen is active_screen
+                assert active_screen is not picker
+                await pilot.press("escape")
+            if outcome in {"replacement", "under-palette"}:
+                assert not app.screen.is_modal
+                assert table.cursor_column == 0
+                assert "answer" in table.render_line(0).text
+            else:
+                assert app.screen is picker
+                await pilot.press("enter")
+                assert table.cursor_column == 1
+            assert table.has_focus

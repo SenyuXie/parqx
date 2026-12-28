@@ -22,6 +22,9 @@ The data from a query workspace's most recent successful execution. Editing the 
 **Query preview**:
 The rows retained for inspection from a successful SQL query. A preview is truncated when its row or byte budget causes it to omit rows from the query output.
 
+**Data column**:
+A top-level field in a **Source tab** or **Current result**. This excludes the table's row index and fields nested inside a value.
+
 **Row value**:
 A table row treated as a special Struct value whose fields correspond to the row's columns. Row values and cell values share the same value browsing model.
 
