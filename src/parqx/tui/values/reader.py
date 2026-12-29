@@ -87,7 +87,7 @@ class ScalarReader(IndexedScrollView[ScalarDocument], can_focus=True):
         self.refresh()
 
     def reflow(self, width: int) -> None:
-        """Rewrap around the same source bytes instead of jumping to the start."""
+        """Rewrap the text while preserving the current position in the source bytes."""
         document = self.document
         if document is None or document.width == width:
             return
