@@ -492,7 +492,9 @@ class ArrowTable(ScrollView, can_focus=True):
         self.generation = 0
         """Data replacement counter used to identify explicit selections."""
         self._column_search: FindColumn | None = None
+        """The active Find Column dialog, invalidated when the table data is replaced."""
         self._pending_column_alignment: tuple[int, float] | None = None
+        """Chosen column index and horizontal scroll offset for realignment after the first page loads."""
         self.cell_padding = cell_padding
         """Horizontal padding between cells, applied on each side of each cell."""
 
