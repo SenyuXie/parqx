@@ -15,7 +15,7 @@ from textual.geometry import Region, Size
 from textual.screen import ModalScreen
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
-from textual.widgets import Input
+from textual.widgets import Input, Rule
 
 from parqx.tui.cell_formatter import escape_controls
 
@@ -28,7 +28,6 @@ class ColumnMatches(ScrollView, can_focus=False):
     DEFAULT_CSS = """
     ColumnMatches {
         overflow-x: hidden;
-        max-height: 60vh;
         & > .column-matches--highlighted {
             color: $block-cursor-foreground;
             background: $block-cursor-background;
@@ -41,7 +40,6 @@ class ColumnMatches(ScrollView, can_focus=False):
         """Index names without inspecting any table values."""
         super().__init__()
         self.schema = schema
-        self.styles.height = min(12, len(schema))
         self._names = [name.casefold() for name in schema.names]
         self.filter_names("")
 
@@ -90,7 +88,7 @@ class ColumnMatches(ScrollView, can_focus=False):
             return Strip.blank(width, self.rich_style)
         index = self._matches[line]
         field = self.schema[index]
-        style = self.rich_style + Style(meta={"jump_column": index})
+        style = self.rich_style + Style(meta={"column_match": index})
         if line == self._highlighted:
             style += self.get_component_rich_style("column-matches--highlighted")
         dim = style + Style(dim=True)
@@ -105,7 +103,7 @@ class ColumnMatches(ScrollView, can_focus=False):
         return Strip(parts).adjust_cell_length(width, style)
 
 
-class JumpToColumn(ModalScreen[int]):
+class FindColumn(ModalScreen[int]):
     """Choose a column by its original zero-based position."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -115,17 +113,21 @@ class JumpToColumn(ModalScreen[int]):
     ]
 
     DEFAULT_CSS = """
-    JumpToColumn {
+    FindColumn {
         align: center middle;
         & > Vertical {
+            offset-y: -25vh;
+            constrain: inside;
+            margin: 1 0;
             width: 72;
             max-width: 95%;
-            height: auto;
-            max-height: 90%;
-            padding: 0 1 1 1;
+            height: 50vh;
+            min-height: 5;
+            padding: 0 1;
             border: round $primary;
             background: $surface;
         }
+        Rule.-horizontal { margin: 0; color: $foreground 20%; }
     }
     """
 
@@ -149,8 +151,11 @@ class JumpToColumn(ModalScreen[int]):
     def compose(self) -> ComposeResult:
         """Keep input focus in the filter."""
         with Vertical() as dialog:
-            dialog.border_title = "Jump to Column"
-            yield Input(placeholder="Search column names")
+            dialog.border_title = "Find Column"
+            # Reserve four lines for the two borders, search input and divider.
+            dialog.styles.max_height = min(12, len(self.results.schema)) + 4
+            yield Input(placeholder="Search column names", compact=True)
+            yield Rule()
             yield self.results
 
     @on(Input.Changed)
@@ -168,7 +173,7 @@ class JumpToColumn(ModalScreen[int]):
 
     def on_click(self, event: events.Click) -> None:
         """Accept the clicked candidate, including after scrolling."""
-        column = event.style.meta.get("jump_column")
+        column = event.style.meta.get("column_match")
         if isinstance(column, int):
             self.dismiss(column)
 

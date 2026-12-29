@@ -275,7 +275,7 @@ async def test_read_ahead_serves_consecutive_windows_from_cache(tmp_path: Path) 
     ],
     ids=["reuse-read-ahead", "ignore-obsolete-failure", "byte-limited-read-ahead"],
 )
-async def test_cursor_jump_during_source_read(
+async def test_cursor_movement_during_source_read(
     tmp_path: Path,
     page_rows: int,
     page_bytes: int,
@@ -283,7 +283,7 @@ async def test_cursor_jump_during_source_read(
     fail_first: bool,
     expected_reads: int,
 ) -> None:
-    path = tmp_path / "jump.parquet"
+    path = tmp_path / "cursor.parquet"
     pq.write_table(pa.table({"value": range(6000)}), path)
     started, release = Event(), Event()
     original_read = ParquetSource.read_window

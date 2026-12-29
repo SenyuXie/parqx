@@ -1,4 +1,4 @@
-"""Jump to a data column by name in the focused table."""
+"""Find a data column by name in the focused table."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -7,13 +7,14 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 from textual.app import App
+from textual.containers import Vertical
 from textual.pilot import Pilot
-from textual.widgets import Input
+from textual.widgets import Input, Rule
 
 from parqx.data.view import DataPage, PageCache
 from parqx.tui.app import Parqx
 from parqx.tui.table.arrow_table import ArrowTable, CursorType
-from parqx.tui.table.jump_to_column import ColumnMatches
+from parqx.tui.table.find_column import ColumnMatches
 from parqx.tui.table.view import TableView
 from tests.helpers import open_query, run_query, wait_for, wait_for_source_table
 
@@ -28,7 +29,7 @@ async def mounted_table(table: ArrowTable) -> AsyncGenerator[Pilot[None], None]:
         yield pilot
 
 
-async def test_file_jump_filters_without_moving_or_replacing_the_inspected_value(
+async def test_file_column_search_preserves_the_cursor_and_inspected_value(
     small_parquet: Path,
 ) -> None:
     app = Parqx([small_parquet])
@@ -57,7 +58,7 @@ async def test_file_jump_filters_without_moving_or_replacing_the_inspected_value
         assert browser.root is root
 
 
-async def test_sql_jump_distinguishes_duplicate_columns_and_ignores_nested_names(
+async def test_sql_column_search_distinguishes_duplicates_and_ignores_nested_names(
     small_parquet: Path,
 ) -> None:
     app = Parqx([small_parquet])
@@ -81,7 +82,7 @@ async def test_sql_jump_distinguishes_duplicate_columns_and_ignores_nested_names
 
 
 @pytest.mark.parametrize("mode", ["cell", "column", "row", "none"])
-async def test_jump_aligns_left_without_changing_row_or_mode(mode: CursorType) -> None:
+async def test_match_aligns_left_without_changing_row_or_mode(mode: CursorType) -> None:
     table = ArrowTable(pa.table({f"col_{i:02}": [1, 2] for i in range(30)}))
     async with mounted_table(table) as pilot:
         table.move_cursor(row=1)
@@ -164,17 +165,28 @@ async def test_first_page_preserves_horizontal_navigation(
         assert expected in table.render_line(0).text.split()
 
 
-async def test_wide_schema_scroll_filter_reset_and_jump_without_loaded_rows() -> None:
+async def test_find_column_in_a_wide_schema_before_rows_load() -> None:
     names = [f"reading_{i:04}" for i in range(5000)]
     schema = pa.schema([(name, pa.int64()) for name in names])
     table = ArrowTable(PageCache(schema, 1, cache_bytes=4096))
     async with mounted_table(table) as pilot:
         await pilot.press("/", *(["down"] * 13))
         choices = pilot.app.screen.query_one(ColumnMatches)
+        dialog = pilot.app.screen.query_one(Vertical)
+        assert dialog.border_title == "Find Column"
+        search = pilot.app.screen.query_one(Input).region
+        divider = pilot.app.screen.query_one(Rule).region
+        assert search.height == 1
+        assert search.bottom == divider.y < divider.bottom == choices.region.y
+        assert dialog.region.center == pytest.approx((40, 6), abs=1)
         assert choices.scroll_y > 0
         assert "reading_0013" in choices.render_line(choices.size.height - 1).text
-        await pilot.resize_terminal(60, 18)
-        assert "reading_0013" in choices.render_line(choices.size.height - 1).text
+        for width, height in [(60, 18), (44, 8)]:
+            await pilot.resize_terminal(width, height)
+            assert 0 < dialog.region.y < dialog.region.bottom <= height
+            assert dialog.region.contains_region(choices.region)
+            assert choices.size.height >= 1
+            assert "reading_0013" in choices.render_line(choices.size.height - 1).text
         await pilot.press("4", "5", "6", "7")
         assert choices.render_line(0).text.split() == ["4568", "reading_4567", "int64"]
         await pilot.press("enter")

@@ -59,7 +59,7 @@ These display shortcuts apply while a table has focus.
 | `c` | Cycle cursor type (cell → row → column → none) |
 | `v` | Show or hide the selected value sidebar        |
 | `y` | Copy the full cell value (requires OSC 52)     |
-| `/` | Find a column by name and jump to it           |
+| `/` | Find a column by name                          |
 
 Copy supports scalars and hex-encoded binary up to 1 MiB of UTF-8 text. Terminals may allow less.
 

@@ -39,7 +39,7 @@ from parqx.config import CursorType as CursorType
 from parqx.data.view import DataPage, PageCache
 from parqx.tui.cell_formatter import CellFormatter, ContainerPreview
 from parqx.tui.table.column_layout import Column, ColumnLayout
-from parqx.tui.table.jump_to_column import JumpToColumn
+from parqx.tui.table.find_column import FindColumn
 from parqx.tui.values.scalar import CellCopyError, clipboard_text
 
 logger = logging.getLogger(__name__)
@@ -165,7 +165,7 @@ class ArrowTable(ScrollView, can_focus=True):
         Binding("z", "toggle('zebra_stripes')", "Zebra"),
         Binding("c", "cycle_cursor_type", "Cursor"),
         Binding("y", "copy_cell", "Copy"),
-        Binding("/", "jump_to_column", "Column"),
+        Binding("/", "find_column", "Column"),
         Binding("enter", "select_cursor", "Select", show=False),
         Binding("up", "cursor_up", "Cursor up", show=False),
         Binding("down", "cursor_down", "Cursor down", show=False),
@@ -491,8 +491,8 @@ class ArrowTable(ScrollView, can_focus=True):
         """The type of the cursor of the `ArrowTable`."""
         self.generation = 0
         """Data replacement counter used to identify explicit selections."""
-        self._column_search: JumpToColumn | None = None
-        self._unmeasured_jump: tuple[int, float] | None = None
+        self._column_search: FindColumn | None = None
+        self._pending_column_alignment: tuple[int, float] | None = None
         self.cell_padding = cell_padding
         """Horizontal padding between cells, applied on each side of each cell."""
 
@@ -616,7 +616,7 @@ class ArrowTable(ScrollView, can_focus=True):
         self._window_report_pending = False
         start = stop = 0
         if self._missing_rows:
-            # A cursor jump can leave misses from the old viewport in this frame.
+            # Moving the cursor can leave misses from the old viewport in this frame.
             visible = self._missing_rows.intersection(self._visible_rows())
             self._missing_rows = visible or {min(self._missing_rows)}
             start, stop = min(self._missing_rows), max(self._missing_rows) + 1
@@ -633,7 +633,7 @@ class ArrowTable(ScrollView, can_focus=True):
         widths_changed = self._get_column_layout().measure_page(page.table)
         if widths_changed:
             self._require_update_dimensions = True
-            if self._unmeasured_jump is not None:
+            if self._pending_column_alignment is not None:
                 self.call_after_refresh(self._realign_first_page)
         self._update_count += 1
         self._clear_render_caches()
@@ -672,7 +672,7 @@ class ArrowTable(ScrollView, can_focus=True):
         if self._column_search is not None:
             self._column_search.invalidate()
             self._column_search = None
-        self._unmeasured_jump = None
+        self._pending_column_alignment = None
         self.generation += 1
         self.data = data
         self._missing_rows.clear()
@@ -1692,7 +1692,7 @@ class ArrowTable(ScrollView, can_focus=True):
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Offer only actions that have a target in the current table."""
-        if action == "jump_to_column":
+        if action == "find_column":
             return self.column_count > 0 and (self.show_header or self.row_count > 0)
         if action == "copy_cell":
             return (
@@ -1702,10 +1702,10 @@ class ArrowTable(ScrollView, can_focus=True):
             )
         return super().check_action(action, parameters)
 
-    def action_jump_to_column(self) -> None:
+    def action_find_column(self) -> None:
         """Search the focused table's data columns."""
-        self._column_search = JumpToColumn(self.data.schema)
-        self.app.push_screen(self._column_search, self._jump_to_column)  # pyright: ignore[reportUnknownMemberType]
+        self._column_search = FindColumn(self.data.schema)
+        self.app.push_screen(self._column_search, self._apply_column_choice)  # pyright: ignore[reportUnknownMemberType]
 
     @property
     def _cursor_tracks_column(self) -> bool:
@@ -1714,7 +1714,7 @@ class ArrowTable(ScrollView, can_focus=True):
             or (self.cursor_type == "cell" and self.row_count > 0)
         )
 
-    def _jump_to_column(self, column: int | None) -> None:
+    def _apply_column_choice(self, column: int | None) -> None:
         if self._column_search is None:
             return  # The result changed before the choice was delivered.
         self._column_search = None
@@ -1722,14 +1722,14 @@ class ArrowTable(ScrollView, can_focus=True):
             return
         self._set_hover_cursor(False)
         if self._cursor_tracks_column:
-            # A jump controls horizontal alignment without scrolling the row.
+            # Align the chosen column without scrolling the row.
             self.set_reactive(
                 ArrowTable.cursor_coordinate, Coordinate(self.cursor_row, column)
             )
             self.refresh()
         self._align_column(column)
         if isinstance(self.data, PageCache) and not self.data.cache_bytes:
-            self._unmeasured_jump = column, self.scroll_x
+            self._pending_column_alignment = column, self.scroll_x
 
     def _align_column(self, column: int) -> None:
         layout = self._get_column_layout()
@@ -1738,9 +1738,9 @@ class ArrowTable(ScrollView, can_focus=True):
 
     def _realign_first_page(self) -> None:
         """Respect later navigation once measured widths and scrollbars settle."""
-        if self._unmeasured_jump is not None:
-            column, offset = self._unmeasured_jump
-            self._unmeasured_jump = None
+        if self._pending_column_alignment is not None:
+            column, offset = self._pending_column_alignment
+            self._pending_column_alignment = None
             if self.scroll_x == offset:
                 self._align_column(
                     self.cursor_column if self._cursor_tracks_column else column
