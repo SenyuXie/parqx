@@ -15,6 +15,7 @@ from parqx.catalog import distinct_files
 from parqx.config import ParqxConfig, load_config
 from parqx.data.metadata import read_metadata
 from parqx.logger import setup_logging
+from parqx.metadata_json import encode_report
 from parqx.metadata_report import print_report
 from parqx.tui.app import Parqx
 from parqx.tui.cell_formatter import escape_controls
@@ -84,7 +85,8 @@ def _settings(
 def report(
     paths: Annotated[list[str], typer.Argument(help="Parquet files to inspect.")],
     output: Annotated[
-        Literal["table"], typer.Option("--output", "-o", help="Report format.")
+        Literal["table", "json"],
+        typer.Option("--output", "-o", help="Table or complete JSON array."),
     ] = "table",
     full: Annotated[
         bool,
@@ -97,9 +99,11 @@ def report(
     threads: ThreadsOption = None,
 ) -> None:
     """Print stored metadata for each distinct file in input order."""
-    _ = output
     settings = _settings(config, memory_limit=memory_limit, threads=threads)
-    console = Console()
+    console = Console() if output == "table" else None
+    if console is None:
+        typer.echo(b"[", nl=False)
+    first = True
     failed = False
     for source in distinct_files(paths, require_existing=True):
         try:
@@ -118,7 +122,18 @@ def report(
             )
             failed = True
             continue
-        print_report(console, source.supplied, metadata_report, full=full)
+        if console is None:
+            encoded = encode_report(source.supplied, metadata_report)
+            if not first:
+                typer.echo(b",", nl=False)
+            typer.echo(encoded, nl=False)
+        else:
+            if not first:
+                console.print()
+            print_report(console, source.supplied, metadata_report, full=full)
+        first = False
+    if console is None:
+        typer.echo(b"]")
     if failed:
         raise typer.Exit(code=1)
 

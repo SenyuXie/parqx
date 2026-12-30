@@ -16,13 +16,8 @@ from parqx.cli import app
 from parqx.config import ParqxConfig
 from tests.helpers import assert_iris_overview, assert_iris_statistics
 
+pytestmark = pytest.mark.usefixtures("isolated_config")
 runner = CliRunner()
-
-
-@pytest.fixture(autouse=True)
-def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "user"))
 
 
 @pytest.mark.parametrize("option", ["--version", "--help"])

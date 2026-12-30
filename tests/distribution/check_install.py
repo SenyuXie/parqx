@@ -26,6 +26,7 @@ from importlib import metadata, resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import orjson
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -48,6 +49,7 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.data.schema",
     "parqx.data.view",
     "parqx.logger",
+    "parqx.metadata_json",
     "parqx.metadata_report",
     "parqx.query",
     "parqx.tui.app",
@@ -120,7 +122,7 @@ def check_cli_entry_points() -> None:
         }
 
         def run(*command: str) -> str:
-            return subprocess.run(
+            result = subprocess.run(
                 command,
                 cwd=directory,
                 env=env,
@@ -129,7 +131,9 @@ def check_cli_entry_points() -> None:
                 encoding="utf-8",
                 check=True,
                 timeout=30,
-            ).stdout.strip()
+            )
+            assert result.stderr == "", (command, result.stderr)
+            return result.stdout.strip()
 
         for entry in (["parqx"], [sys.executable, "-m", "parqx"]):
             assert run(*entry, "--version") == f"parqx {metadata.version('parqx')}"
@@ -149,7 +153,25 @@ def check_cli_entry_points() -> None:
                 "No key-value metadata.",
             ):
                 assert expected in report, report
-    print("OK: both CLI entry points display help, version and the Iris overview")
+            output = run(*entry, "metadata", "-o", "json", sample.name)
+            assert output == run(
+                *entry, "metadata", "--full", "--output", "json", sample.name
+            )
+            (iris,) = orjson.loads(output)
+            assert iris["file"] == sample.name
+            assert iris["num_rows"] == 150
+            (group,) = iris["row_groups"]
+            assert group["compressed_size_bytes"] == 1885
+            assert group["compression"] == "SNAPPY"
+            assert group["columns"][0]["path"] == ["sepal.length"]
+            assert group["columns"][-1]["statistics"] == {
+                "min": "Setosa",
+                "max": "Virginica",
+                "null_count": 0,
+            }
+    print(
+        "OK: both CLI entry points display help, version and Iris table and JSON reports"
+    )
 
 
 def check_parquet_browsing() -> None:

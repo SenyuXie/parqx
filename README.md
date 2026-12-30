@@ -74,18 +74,28 @@ To print the same information from the shell, run
 parqx metadata data/iris.parquet
 parqx metadata users.parquet orders.parquet
 parqx metadata --full users.parquet
+parqx metadata -o json users.parquet orders.parquet > metadata.json
 ```
 
 The report reads the Parquet footer without scanning rows. It uses table output
 by default (`-o table` or `--output table`). Use `--full` for column statistics
 in each row group and complete key-value entries. Pass `--config`,
-`--memory-limit` or `--threads` after
-`metadata` to override the session settings.
+`--memory-limit` or `--threads` after `metadata` to override the session settings.
+
+`-o json` (or `--output json`) writes one complete array, even for a single file.
+`--full` has no effect on JSON. Each object includes the supplied path, file
+size in bytes, counts, writer, schema, row groups with column statistics and
+ordered key-value entries. Field paths are arrays of names, so a literal dot
+stays in its original segment. Bounds are strings to preserve decimal scale
+and fractional time precision. Missing statistics are `null`. Non-UTF-8 keys
+and values use an object such as `{"hex":"00ff"}`. UTF-8 text stays a string.
 
 Each distinct file gets one report, in input order, titled with the first path
 you supplied. If a file fails, Parqx writes its path and the reason to stderr
 and continues with the remaining files. The exit code is 0 for success, 1 for
-any read failure or 2 for invalid arguments or configuration.
+any read failure or 2 for invalid arguments or configuration. In JSON mode,
+only successful files appear in the array. If every file fails, stdout contains
+`[]`. Invalid arguments or configuration leave stdout empty.
 
 To open a file named `metadata` in the viewer, use `parqx ./metadata`.
 

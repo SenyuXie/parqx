@@ -107,8 +107,10 @@ as the value sidebar. Verify navigation while indexing is paused and check
 that returning to a list restores its position. Cover live filtering at
 80 × 24 with the input focused. Verify that ancestor rows remain visible
 and the original scroll position returns after clearing a filter.
-Distribution checks run both
-CLI entry points.
+For JSON, check the ordered schema, per-group statistics and key-value
+entries through the CLI with `orjson.loads`. Check stdout, stderr and status
+separately, including mixed batches and invalid configuration. Distribution
+checks run both installed CLI entry points.
 `data.parquet` reads file metadata and browsing windows through DuckDB;
 each request owns a short-lived connection. Paths are passed directly to DuckDB;
 callers supply paths that DuckDB can read without escaping or aliases.
