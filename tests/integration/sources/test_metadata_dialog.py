@@ -72,6 +72,15 @@ async def pending_overview(
     await wait_for(finished.is_set, pilot)
 
 
+async def open_iris_overview(pilot: Pilot[Any]) -> str:
+    await pilot.press("m")
+    body = pilot.app.screen.query_one("#overview", Static)
+    await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
+    report = visible_text(body)
+    assert_iris_overview(report)
+    return report
+
+
 async def test_replaced_file_requires_reopening_the_source(
     small_parquet: Path, iris_parquet: Path
 ) -> None:
@@ -98,10 +107,24 @@ async def test_replaced_file_requires_reopening_the_source(
         await pilot.press("home", "enter")
         reopened = await wait_for_source_table(app, pilot)
         reopened.focus()
-        await pilot.press("m")
-        body = app.screen.query_one("#overview", Static)
-        await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
-        assert_iris_overview(visible_text(body))
+        await open_iris_overview(pilot)
+
+
+async def test_dismissed_inspection_does_not_block_uncached_rows(
+    iris_parquet: Path,
+) -> None:
+    app = Parqx([iris_parquet], config=ParqxConfig(source_workers=1, page_rows=32))
+    async with app.run_test() as pilot:
+        table = await wait_for_source_table(app, pilot)
+        cache = table.data
+        assert isinstance(cache, PageCache)
+        assert cache.peek(149, 0) is None
+        table.focus()
+        async with pending_overview(pilot):
+            await pilot.press("escape", "ctrl+end")
+            assert table.has_focus
+            assert table.cursor_row == 149
+            await wait_for(lambda: cache.peek(149, 0) is not None, pilot)
 
 
 @pytest.mark.parametrize("fail", [False, True], ids=["late-success", "late-error"])
@@ -122,18 +145,15 @@ async def test_dismissed_inspection_cannot_disturb_another_file(
             assert first.cursor_row == 1
             await select_tab(tabs, "source-2", pilot)
             second.focus()
-            await pilot.press("m")
+            report = await open_iris_overview(pilot)
             dialog = app.screen
-            body = dialog.query_one("#overview", Static)
-            await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
             focused = app.focused
             assert focused is not None
-            assert_iris_overview(visible_text(body))
 
         await pilot.pause()
         assert app.screen is dialog
         assert app.focused is focused
-        assert_iris_overview(visible_text(body))
+        assert visible_text(app.screen.query_one("#overview", Static)) == report
         await pilot.press("escape")
         assert second.has_focus
 
@@ -168,10 +188,7 @@ async def test_inspection_failure_stays_in_dialog_and_reopening_retries(
         assert browser.root is root
         assert not app.load_errors
 
-        await pilot.press("m")
-        retry = app.screen.query_one("#overview", Static)
-        await wait_for(lambda: "DuckDB" in visible_text(retry), pilot)
-        assert_iris_overview(visible_text(retry))
+        await open_iris_overview(pilot)
 
 
 async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
@@ -180,22 +197,15 @@ async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
         table = await wait_for_source_table(app, pilot)
         assert app.query_one(TableView).browser.root is None
         table.focus()
-        await pilot.press("m")
+        report = await open_iris_overview(pilot)
         assert app.screen.is_modal
         dialog = app.screen.query_one(VerticalScroll)
         title = dialog.query_one("#metadata-title", Static)
         assert visible_text(title) == "Metadata · iris.parquet"
-        body = dialog.query_one("#overview", Static)
-        await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
         assert dialog.region.center == pytest.approx((40, 12), abs=1)
-        report = visible_text(body)
-        assert_iris_overview(report)
         await pilot.press("escape")
         assert table.has_focus
-        await pilot.press("m")
-        reopened = app.screen.query_one("#overview", Static)
-        await wait_for(lambda: "Overview" in visible_text(reopened), pilot)
-        assert visible_text(reopened) == report
+        assert await open_iris_overview(pilot) == report
 
 
 async def test_empty_source_needs_no_rows_or_selection(empty_parquet: Path) -> None:

@@ -125,6 +125,28 @@ def test_source_file_changes_are_rejected(small_parquet: Path) -> None:
         source.read_window(0, 5)
 
 
+def test_source_change_during_failed_inspection_requires_reopening(
+    small_parquet: Path,
+) -> None:
+    source = ParquetSource(
+        small_parquet,
+        page_rows=4096,
+        page_bytes=4 * 1024 * 1024,
+        memory_limit="256MB",
+        threads=2,
+    )
+
+    def change_and_fail(*_args: object) -> None:
+        small_parquet.write_bytes(b"changed")
+        raise duckdb.IOException("invalid footer")
+
+    with (
+        patch.object(duckdb.DuckDBPyConnection, "execute", side_effect=change_and_fail),
+        pytest.raises(OSError, match=r"source file changed.*Reopen"),
+    ):
+        source.read_overview()
+
+
 def test_window_byte_budget_applies_across_batches(tmp_path: Path) -> None:
     path = tmp_path / "wide.parquet"
     table = pa.table({"text": ["x" * 100] * 500})

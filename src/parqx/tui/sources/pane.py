@@ -58,6 +58,7 @@ class SourcePane(TabPane):
         id: str,
         config: ParqxConfig,
         executor: Executor | None = None,
+        inspection_executor: Executor | None = None,
     ) -> None:
         """Create a source tab awaiting metadata.
 
@@ -67,12 +68,14 @@ class SourcePane(TabPane):
             config: Shared application budgets for page caching and scheduling.
             id: The pane's ID in its tabbed container.
             executor: Pool for source page reads; None uses the default executor.
+            inspection_executor: Separate pool for on-demand footer inspections.
         """
         super().__init__(Content(title), id=id)
         self._source_title = title
         self._spec = spec
         self._config = config
         self._executor = executor
+        self._inspection_executor = inspection_executor
         self._source: ParquetSource | None = None
         self._page_timer: Timer | None = None
         self._schedule = SourceReadSchedule()
@@ -123,7 +126,9 @@ class SourcePane(TabPane):
             and self.view.has_focus_within
         ):
             self.app.push_screen(  # pyright: ignore[reportUnknownMemberType]
-                MetadataDialog(self._source_title, self._source, self._executor)
+                MetadataDialog(
+                    self._source_title, self._source, self._inspection_executor
+                )
             )
 
     def _read_context(self) -> ReadContext | None:

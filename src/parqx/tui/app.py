@@ -112,6 +112,11 @@ class Parqx(App[Any]):
         self._source_pool = ThreadPoolExecutor(
             max_workers=self.config.source_workers, thread_name_prefix="parqx-source"
         )
+        # Dismissed inspections may still be inside DuckDB. Keep the source
+        # pool available to open tabs and load uncached rows.
+        self._inspection_pool = ThreadPoolExecutor(
+            max_workers=self.config.source_workers, thread_name_prefix="parqx-inspect"
+        )
         self._shutting_down = False
 
     @property
@@ -151,7 +156,12 @@ class Parqx(App[Any]):
         if self._display_name_counts[title.casefold()] > 1:
             title += f" ({source.quoted_name})"
         pane = SourcePane(
-            title, source, id=source_id, executor=self._source_pool, config=self.config
+            title,
+            source,
+            id=source_id,
+            config=self.config,
+            executor=self._source_pool,
+            inspection_executor=self._inspection_pool,
         )
         await self._tabs.add_pane(pane)
         self._tabs.get_tab(source_id).tooltip = Content(str(source.path))
@@ -322,6 +332,7 @@ class Parqx(App[Any]):
         self.catalog.cancel_all_metadata_reads()
         self._query_delivery.discard()
         self._source_pool.shutdown(wait=False, cancel_futures=True)
+        self._inspection_pool.shutdown(wait=False, cancel_futures=True)
 
     @on(Button.Pressed, "#new-query")
     async def action_open_query(self) -> None:
