@@ -12,6 +12,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from textual.containers import VerticalScroll
 from textual.coordinate import Coordinate
 from textual.widgets import Static, TabbedContent
 
@@ -59,6 +60,12 @@ async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
         second = tabs.get_pane("source-2").query_one(ArrowTable)
 
         first.focus()
+        await pilot.press("m")
+        assert (
+            app.screen.query_one(VerticalScroll).border_title
+            == f"Metadata · {labels[0]}"
+        )
+        await pilot.press("escape")
         await pilot.press("h", "i", "z", "c")
         assert not first.show_header
         assert not first.show_row_index
@@ -153,6 +160,9 @@ async def test_partial_failures_remain_visible_and_healthy_source_is_queryable(
             assert error.display
             assert str(issue.source.path) in str(error.content)
             assert issue.message in str(error.content)
+        await select_tab(tabs, "source-2", pilot)
+        await pilot.press("m")
+        assert not app.screen.is_modal
         result = await run_query(app, pilot, 'SELECT count(*) FROM "smoke"')
         assert result.get_cell_at(Coordinate(0, 0)).as_py() == 5
 
@@ -389,6 +399,8 @@ async def test_metadata_pool_is_bounded_and_does_not_block_sql(tmp_path: Path) -
                 await pilot.pause()
                 assert counts() == (2, 2, 2)
                 assert not app.catalog.snapshot()
+                await pilot.press("m")
+                assert not app.screen.is_modal
                 result = await run_query(app, pilot, "SELECT 42 AS answer")
                 assert result.get_cell_at(Coordinate(0, 0)).as_py() == 42
                 assert counts() == (2, 2, 2)

@@ -12,6 +12,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
+from parqx.data.metadata import read_overview
 from parqx.data.parquet import ParquetSource
 from parqx.data.view import PageCache
 
@@ -51,6 +52,9 @@ def test_metadata_does_not_decode_column_data(tmp_path: Path) -> None:
     with path.open("r+b") as file:
         file.seek(int(metadata[0]))
         file.write(b"\xff" * 32)
+    overview = read_overview(path, memory_limit="64MB", threads=1)
+    assert overview.num_rows == 1000
+    assert overview.num_columns == 1
     source = ParquetSource(
         path,
         page_rows=4096,

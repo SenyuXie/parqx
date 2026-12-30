@@ -8,6 +8,23 @@ import pytest
 
 
 @pytest.fixture
+def iris_parquet() -> Path:
+    """Return the bundled DuckDB-written file with known footer values."""
+    return Path(__file__).resolve().parents[1] / "data" / "iris.parquet"
+
+
+@pytest.fixture
+def empty_parquet(tmp_path: Path) -> Path:
+    """Three top-level fields, four leaves and no rows."""
+    path = tmp_path / "empty.parquet"
+    table = pa.table(
+        {"id": [1], "profile": [{"name": "Ada", "active": True}], "note": ["text"]}
+    )
+    pq.write_table(table.slice(0, 0), path)
+    return path
+
+
+@pytest.fixture
 def small_parquet(tmp_path: Path) -> Path:
     """Write a tiny well-formed parquet file and return its path.
 

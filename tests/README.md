@@ -84,6 +84,10 @@ mounted integration tests.
 
 `data.duckdb` provides shared connection setup and bounded Arrow
 previews, including private batch budgeting and compaction helpers.
+`data.metadata` reads the stored Parquet overview for the Metadata dialog
+and CLI independently of the browsing schema. Verify footer values and
+unreadable data pages at this boundary. The mounted source tests cover
+on-demand inspection and focus, and distribution checks run both CLI entry points.
 `data.parquet` reads file metadata and browsing windows through DuckDB;
 each request owns a short-lived connection. Paths are passed directly to DuckDB;
 callers supply paths that DuckDB can read without escaping or aliases.

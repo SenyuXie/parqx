@@ -31,6 +31,25 @@ parqx users.parquet orders.parquet
 parqx data/*.parquet
 ```
 
+### Inspect file metadata
+
+Press `m` in a source table or its value sidebar to see the file size, row count,
+top-level column count, row group count and writer. Press `Esc` to return to the
+same place. No row selection is needed, even for an empty file.
+
+To print the same overview from the shell, run
+
+```bash
+parqx metadata data/iris.parquet
+```
+
+The report reads the Parquet footer without scanning rows. It uses table output
+by default (`-o table` or `--output table`). The `--full` report currently shows
+the same overview. Pass `--config`, `--memory-limit` or `--threads` after
+`metadata` to override the session settings.
+
+To open a file named `metadata` in the viewer, use `parqx ./metadata`.
+
 ## Keyboard control
 
 ### Navigation
