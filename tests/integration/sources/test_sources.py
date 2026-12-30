@@ -12,7 +12,6 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from textual.containers import VerticalScroll
 from textual.coordinate import Coordinate
 from textual.widgets import Static, TabbedContent
 
@@ -27,6 +26,7 @@ from tests.helpers import (
     press_run_button,
     run_query,
     select_tab,
+    visible_text,
     wait_for,
     wait_for_query_error,
 )
@@ -61,10 +61,8 @@ async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
 
         first.focus()
         await pilot.press("m")
-        assert (
-            app.screen.query_one(VerticalScroll).border_title
-            == f"Metadata · {labels[0]}"
-        )
+        title = app.screen.query_one("#metadata-title", Static)
+        assert visible_text(title) == f"Metadata · {labels[0]}"
         await pilot.press("escape")
         await pilot.press("h", "i", "z", "c")
         assert not first.show_header
@@ -86,6 +84,11 @@ async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
         assert not second.zebra_stripes
         assert second.cursor_type == "cell"
         assert second.cursor_coordinate == Coordinate(0, 0)
+        second.focus()
+        await pilot.press("m")
+        title = app.screen.query_one("#metadata-title", Static)
+        assert visible_text(title) == f"Metadata · {labels[1]}"
+        await pilot.press("escape")
 
         sql = (
             f"SELECT u.name, sum(o.amount) FROM {specs[1].quoted_name} u "

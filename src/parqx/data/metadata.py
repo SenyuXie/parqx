@@ -1,6 +1,7 @@
 """Read stored Parquet metadata independently of the browsing schema."""
 
 from dataclasses import dataclass
+from glob import escape as escape_glob
 from pathlib import Path
 from stat import S_ISREG
 
@@ -23,6 +24,9 @@ def read_overview(path: Path, *, memory_limit: str, threads: int) -> ParquetOver
     stat = path.stat()
     if not S_ISREG(stat.st_mode):
         raise OSError(f"Not a regular file: {path}")
+    # DuckDB expands patterns even in bound parameters. The footer must belong
+    # to the exact path whose size we just read.
+    literal_path = escape_glob(str(path))
     with connect(memory_limit=memory_limit, threads=threads) as connection:
         row = connection.execute(
             """
@@ -30,7 +34,7 @@ def read_overview(path: Path, *, memory_limit: str, threads: int) -> ParquetOver
             FROM parquet_file_metadata($1), parquet_schema($1)
             WHERE column_id = 0
             """,
-            [str(path)],
+            [literal_path],
         ).fetchone()
     if row is None:
         raise ValueError("The Parquet file has no metadata")

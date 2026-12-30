@@ -8,7 +8,6 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
-from textual.content import Content
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
@@ -36,26 +35,33 @@ class MetadataDialog(ModalScreen[None]):
             border: round $primary;
             background: $surface;
         }
+        #metadata-title {
+            color: $accent;
+            text-style: bold;
+            margin-bottom: 1;
+        }
     }
     """
 
     def __init__(
-        self, name: str, source: ParquetSource, executor: Executor | None
+        self, source_title: str, source: ParquetSource, executor: Executor | None
     ) -> None:
         """Capture the initiating source and its worker pool."""
         super().__init__()
-        self._file_name = name
+        self._source_title = source_title
         self._source = source
         self._executor = executor
-        self._body = Static("Loading overview…", markup=False)
+        self._body = Static("Loading overview…", id="overview", markup=False)
 
     def compose(self) -> ComposeResult:
         """Identify the file while its footer is being read."""
         with VerticalScroll() as dialog:
-            dialog.border_title = Content(
-                f"Metadata · {escape_controls(self._file_name)}"
-            )
             dialog.border_subtitle = "Esc Close"
+            yield Static(
+                f"Metadata · {escape_controls(self._source_title)}",
+                id="metadata-title",
+                markup=False,
+            )
             yield self._body
 
     @work(description="Inspect Parquet metadata")

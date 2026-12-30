@@ -14,12 +14,14 @@ from parqx.tui.app import Parqx
 from parqx.tui.sources.tree import SourcesTree
 from parqx.tui.table.arrow_table import ArrowTable
 from parqx.tui.table.view import TableView
-from tests.helpers import open_query, press_run_button, wait_for, wait_for_source_table
-
-
-def visible_text(body: Static) -> str:
-    lines = [body.render_line(y).text for y in range(body.size.height)]
-    return " ".join(" ".join(lines).split())
+from tests.helpers import (
+    assert_iris_overview,
+    open_query,
+    press_run_button,
+    visible_text,
+    wait_for,
+    wait_for_source_table,
+)
 
 
 async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
@@ -31,21 +33,17 @@ async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
         await pilot.press("m")
         assert app.screen.is_modal
         dialog = app.screen.query_one(VerticalScroll)
-        assert dialog.border_title == "Metadata · iris.parquet"
-        body = dialog.query_one(Static)
+        title = dialog.query_one("#metadata-title", Static)
+        assert visible_text(title) == "Metadata · iris.parquet"
+        body = dialog.query_one("#overview", Static)
         await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
         assert dialog.region.center == pytest.approx((40, 12), abs=1)
         report = visible_text(body)
-        assert "Overview" in report
-        assert "File size 2.39 KiB (2,446 B)" in report
-        assert "Rows 150" in report
-        assert "Columns 5" in report
-        assert "Row groups 1" in report
-        assert "Created By DuckDB" in report
+        assert_iris_overview(report)
         await pilot.press("escape")
         assert table.has_focus
         await pilot.press("m")
-        reopened = app.screen.query_one(VerticalScroll).query_one(Static)
+        reopened = app.screen.query_one("#overview", Static)
         await wait_for(lambda: "Overview" in visible_text(reopened), pilot)
         assert visible_text(reopened) == report
 
@@ -55,7 +53,7 @@ async def test_empty_source_needs_no_rows_or_selection(empty_parquet: Path) -> N
     async with app.run_test() as pilot:
         await wait_for(lambda: isinstance(app.focused, ArrowTable), pilot)
         await pilot.press("m")
-        body = app.screen.query_one(VerticalScroll).query_one(Static)
+        body = app.screen.query_one("#overview", Static)
         await wait_for(lambda: "Rows 0" in visible_text(body), pilot)
         assert "Columns 3" in visible_text(body)
 

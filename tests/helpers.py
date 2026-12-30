@@ -7,12 +7,28 @@ from unittest.mock import Mock
 
 from textual.command import Command, CommandList, CommandPalette
 from textual.pilot import Pilot
-from textual.widgets import Button, Input, TabbedContent, Tabs
+from textual.widgets import Button, Input, Static, TabbedContent, Tabs
 
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
 from parqx.tui.query.workspace import QueryWorkspace
 from parqx.tui.table.arrow_table import ArrowTable
+
+
+def visible_text(body: Static) -> str:
+    """Read rendered text with column padding and line wrapping normalized."""
+    lines = [body.render_line(y).text for y in range(body.size.height)]
+    return " ".join(" ".join(lines).split())
+
+
+def assert_iris_overview(report: str) -> None:
+    """Both interfaces present the same stored values for the Iris sample."""
+    assert "Overview" in report
+    assert "File size 2.39 KiB (2,446 B)" in report
+    assert "Rows 150" in report
+    assert "Columns 5" in report
+    assert "Row groups 1" in report
+    assert "Created By DuckDB" in report
 
 
 async def wait_for(predicate: Callable[[], bool], pilot: Pilot[Any]) -> None:

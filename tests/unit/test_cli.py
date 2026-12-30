@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from parqx.catalog import SourceCatalog, SourceIssue
 from parqx.cli import app
 from parqx.config import ParqxConfig
+from tests.helpers import assert_iris_overview
 
 runner = CliRunner()
 
@@ -59,12 +60,7 @@ def test_metadata_prints_the_stored_overview_without_starting_the_app(
     assert result.stderr == ""
     report = " ".join(unstyle(result.stdout).split())
     assert "iris.parquet" in report
-    assert "Overview" in report
-    assert "File size 2.39 KiB (2,446 B)" in report
-    assert "Rows 150" in report
-    assert "Columns 5" in report
-    assert "Row groups 1" in report
-    assert "Created By DuckDB" in report
+    assert_iris_overview(report)
 
 
 @pytest.mark.parametrize("args", [["metadata"], ["metadata", "-o", "csv", "file"]])
