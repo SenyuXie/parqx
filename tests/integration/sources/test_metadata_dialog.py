@@ -8,13 +8,16 @@ from typing import Any
 from unittest.mock import patch
 
 import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.pilot import Pilot
+from textual.scroll_view import ScrollView
 from textual.widgets import Input, Static, TabbedContent
 
 from parqx.config import ParqxConfig
-from parqx.data.metadata import ParquetOverview
+from parqx.data.metadata import ParquetMetadata
 from parqx.data.parquet import ParquetSource
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
@@ -39,7 +42,7 @@ async def pending_overview(
     """Hold the requested footer in DuckDB while the UI remains interactive."""
     started, release, finished = Event(), Event(), Event()
     fetchone = duckdb.DuckDBPyConnection.fetchone
-    inspect = ParquetSource.read_overview
+    inspect = ParquetSource.read_metadata
 
     def delayed_fetch(connection: duckdb.DuckDBPyConnection) -> tuple[Any, ...] | None:
         row = fetchone(connection)
@@ -49,7 +52,7 @@ async def pending_overview(
             raise failure
         return row
 
-    def observed_read(source: ParquetSource) -> ParquetOverview:
+    def observed_read(source: ParquetSource) -> ParquetMetadata:
         # Wait for the whole read, including cleanup and the final source check.
         try:
             return inspect(source)
@@ -58,7 +61,7 @@ async def pending_overview(
 
     try:
         with (
-            patch.object(ParquetSource, "read_overview", observed_read),
+            patch.object(ParquetSource, "read_metadata", observed_read),
             patch.object(duckdb.DuckDBPyConnection, "fetchone", delayed_fetch),
         ):
             await pilot.press("m")
@@ -79,6 +82,16 @@ async def open_iris_overview(pilot: Pilot[Any]) -> str:
     report = visible_text(body)
     assert_iris_overview(report)
     return report
+
+
+async def open_section(pilot: Pilot[Any], section: str, *keys: str) -> ScrollView:
+    await pilot.press("m")
+    overview = pilot.app.screen.query_one("#overview", Static)
+    await wait_for(lambda: "Created By" in visible_text(overview), pilot)
+    await pilot.press(*keys)
+    view = pilot.app.screen.query_one(section, ScrollView)
+    assert view.has_focus
+    return view
 
 
 async def test_replaced_file_requires_reopening_the_source(
@@ -199,7 +212,7 @@ async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
         table.focus()
         report = await open_iris_overview(pilot)
         assert app.screen.is_modal
-        dialog = app.screen.query_one(VerticalScroll)
+        dialog = app.screen.query_one("#metadata-dialog", Vertical)
         title = dialog.query_one("#metadata-title", Static)
         assert visible_text(title) == "Metadata · iris.parquet"
         assert dialog.region.center == pytest.approx((40, 12), abs=1)
@@ -216,15 +229,74 @@ async def test_empty_source_needs_no_rows_or_selection(empty_parquet: Path) -> N
         body = app.screen.query_one("#overview", Static)
         await wait_for(lambda: "Rows 0" in visible_text(body), pilot)
         assert "Columns 3" in visible_text(body)
+        await pilot.press("right")
+        schema = app.screen.query_one("#schema", ScrollView)
+        assert schema.has_focus
+        assert schema.render_line(2).text.split() == ["profile", "—", "—", "OPTIONAL"]
+        assert schema.render_line(3).text.startswith("  name")
+        assert schema.render_line(4).text.split() == [
+            "active",
+            "BOOLEAN",
+            "—",
+            "OPTIONAL",
+        ]
+        await pilot.press("down", "down", "enter")
+        details = app.screen.query_one("#details", Static)
+        assert "profile → name" in visible_text(details)
+        assert "BYTE_ARRAY" in visible_text(details)
+        await pilot.press("escape")
+        assert not app.screen.is_modal
 
 
-async def test_browsing_and_scrolling_skip_overview_reads(iris_parquet: Path) -> None:
+async def test_long_schema_paths_wrap_and_preserve_the_highlight(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "wide.parquet"
+    field = "[bold]a.b[/bold]\x1b" + "界" * 800 + "last"
+    columns = {f"field_{i}": [i] for i in range(50)}
+    pq.write_table(pa.table({**columns, field: [1]}), path)
+    app = Parqx([path])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        schema = await open_section(pilot, "#schema", "right")
+        await pilot.press("pagedown")
+        assert schema.scroll_offset.y > 0
+        await pilot.press("pageup")
+        assert schema.scroll_offset.y == 0
+        await pilot.press("end")
+        top = schema.scroll_offset.y
+        assert top > 0
+        assert "…" in schema.render_line(schema.size.height - 1).text
+        await pilot.press("left", "right", "enter")
+        reader = app.screen.query_one("#reader", VerticalScroll)
+        details = app.screen.query_one("#details", Static)
+        assert reader.has_focus
+        assert r"[bold]a.b[/bold]\x1b" in visible_text(details)
+        assert reader.max_scroll_x == 0
+        assert reader.max_scroll_y > 0
+        await pilot.press("end")
+        await wait_for(lambda: reader.scroll_y == reader.max_scroll_y, pilot)
+        assert "last" in "".join(
+            details.render_line(y).text
+            for y in range(reader.scroll_offset.y, details.size.height)
+        )
+        assert "Backspace" in visible_text(app.screen.query_one("#hints", Static))
+        await pilot.press("backspace")
+        assert schema.has_focus
+        assert schema.scroll_offset.y == top
+        await pilot.press("up", "enter")
+        assert "field_49" in visible_text(details)
+        await pilot.press("backspace", "home", "enter")
+        assert "field_0" in visible_text(details)
+
+
+async def test_browsing_and_scrolling_skip_metadata_reads(iris_parquet: Path) -> None:
     app = Parqx([iris_parquet], config=ParqxConfig(page_rows=32))
     with patch.object(
         ParquetSource,
-        "read_overview",
+        "read_metadata",
         autospec=True,
-        side_effect=ParquetSource.read_overview,
+        side_effect=ParquetSource.read_metadata,
     ) as read:
         async with app.run_test() as pilot:
             table = await wait_for_source_table(app, pilot)

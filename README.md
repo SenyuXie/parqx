@@ -37,11 +37,17 @@ Press `m` in a source table or its value sidebar to see the file size, row count
 top-level column count, row group count and writer. Press `Esc` to return to the
 same place. No row selection is needed, even for an empty file.
 
+Use `←` and `→` to switch sections. **Schema** shows the original Parquet
+field names, nested groups, physical types, logical annotations and repetition.
+Use `↑`, `↓`, `PageUp`, `PageDown`, `Home` and `End` to navigate. Press
+`Enter` on a field to read its full path and types. `Backspace` returns to the
+same position in the list.
+
 You can close Metadata while it loads. If a read fails, press `Esc` and then
 `m` to try again. If the file has changed, close its tab and reopen it from
 Sources to inspect the new version.
 
-To print the same overview from the shell, run
+To print the same information from the shell, run
 
 ```bash
 parqx metadata data/iris.parquet
@@ -50,7 +56,7 @@ parqx metadata users.parquet orders.parquet
 
 The report reads the Parquet footer without scanning rows. It uses table output
 by default (`-o table` or `--output table`). The `--full` report currently shows
-the same overview. Pass `--config`, `--memory-limit` or `--threads` after
+the same sections. Pass `--config`, `--memory-limit` or `--threads` after
 `metadata` to override the session settings.
 
 Each distinct file gets one report, in input order, titled with the first path

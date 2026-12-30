@@ -7,21 +7,27 @@ from pathlib import Path
 from stat import S_ISREG
 
 from parqx.data.duckdb import connect
+from parqx.data.schema import SchemaNode, read_schema
 
 
 @dataclass(frozen=True, slots=True)
-class ParquetOverview:
-    """File length and counts for the whole file, including empty row groups."""
+class ParquetMetadata:
+    """Stored fields and whole-file counts, including empty row groups."""
 
     file_size_bytes: int
     num_rows: int
-    num_columns: int
     num_row_groups: int
     created_by: str | None
+    schema: tuple[SchemaNode, ...]
+
+    @property
+    def num_columns(self) -> int:
+        """Count only the schema root's immediate children."""
+        return sum(len(node.path) == 1 for node in self.schema)
 
 
-def read_overview(path: Path, *, memory_limit: str, threads: int) -> ParquetOverview:
-    """Count the schema root's immediate children without opening any data pages."""
+def read_metadata(path: Path, *, memory_limit: str, threads: int) -> ParquetMetadata:
+    """Read the file footer in one bounded connection without scanning rows."""
     stat = path.stat()
     if not S_ISREG(stat.st_mode):
         raise OSError(f"Not a regular file: {path}")
@@ -31,18 +37,15 @@ def read_overview(path: Path, *, memory_limit: str, threads: int) -> ParquetOver
     with connect(memory_limit=memory_limit, threads=threads) as connection:
         row = connection.execute(
             """
-            SELECT file_name, num_rows, num_children, num_row_groups, created_by
-            FROM parquet_file_metadata($1)
-            JOIN parquet_schema($1) USING (file_name)
-            WHERE column_id = 0
+            SELECT file_name, num_rows, num_row_groups, created_by
+            FROM parquet_file_metadata(?)
             """,
             [literal_path],
         ).fetchone()
-    if row is None:
-        raise ValueError("The Parquet file has no metadata")
-    file_name, num_rows, num_columns, num_row_groups, created_by = row
+        if row is None:
+            raise ValueError("The Parquet file has no metadata")
+        file_name, num_rows, num_row_groups, created_by = row
+        schema = read_schema(connection, literal_path)
     if not samestat(stat, Path(file_name).stat()):
         raise ValueError("DuckDB returned metadata for a different file")
-    return ParquetOverview(
-        stat.st_size, num_rows, num_columns, num_row_groups, created_by
-    )
+    return ParquetMetadata(stat.st_size, num_rows, num_row_groups, created_by, schema)

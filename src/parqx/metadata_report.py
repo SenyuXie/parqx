@@ -4,7 +4,8 @@ from rich.filesize import pick_unit_and_suffix
 from rich.table import Table
 from rich.text import Text
 
-from parqx.data.metadata import ParquetOverview
+from parqx.data.metadata import ParquetMetadata
+from parqx.data.schema import SchemaNode
 from parqx.tui.cell_formatter import escape_controls
 
 
@@ -17,7 +18,7 @@ def _file_size(size: int) -> str:
     return f"{size / unit:.2f} {suffix} ({size:,} B)"
 
 
-def overview_table(overview: ParquetOverview) -> Table:
+def overview_table(overview: ParquetMetadata) -> Table:
     """Show whole-file counts with the original writer string."""
     table = Table.grid(padding=(0, 3))
     table.title = "Overview"
@@ -33,4 +34,33 @@ def overview_table(overview: ParquetOverview) -> Table:
     table.add_row(
         "Created By", Text("—" if writer is None else escape_controls(writer))
     )
+    return table
+
+
+SCHEMA_HEADINGS = ("Field", "Physical", "Logical", "Repetition")
+
+
+def schema_row(node: SchemaNode) -> tuple[str, ...]:
+    """Indent the original field name within its expanded parent groups."""
+    name = "  " * (len(node.path) - 1) + escape_controls(node.path[-1])
+    return (
+        name,
+        node.physical_type or "—",
+        escape_controls(node.logical_type or "—"),
+        node.repetition,
+    )
+
+
+def schema_table(metadata: ParquetMetadata) -> Table:
+    """Print every node, wrapping long names and annotations."""
+    table = Table(
+        *SCHEMA_HEADINGS,
+        title="Schema",
+        title_justify="left",
+        title_style="bold",
+        box=None,
+        pad_edge=False,
+    )
+    for node in metadata.schema:
+        table.add_row(*(Text(cell, overflow="fold") for cell in schema_row(node)))
     return table

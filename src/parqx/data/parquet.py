@@ -7,7 +7,7 @@ from pathlib import Path
 import pyarrow as pa
 
 from parqx.data.duckdb import connect, read_preview
-from parqx.data.metadata import ParquetOverview, read_overview
+from parqx.data.metadata import ParquetMetadata, read_metadata
 from parqx.data.view import DataPage
 
 _BATCH_ROWS = 256
@@ -72,11 +72,11 @@ class ParquetSource:
         if self._file_fingerprint() != self._fingerprint:
             raise OSError("The source file changed. Reopen it to continue browsing.")
 
-    def read_overview(self) -> ParquetOverview:
+    def read_metadata(self) -> ParquetMetadata:
         """Inspect the file backing this source with its existing read limits."""
         self._check_unchanged()
         try:
-            return read_overview(
+            return read_metadata(
                 self.path, memory_limit=self._memory_limit, threads=self._threads
             )
         finally:

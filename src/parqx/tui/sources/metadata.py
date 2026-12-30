@@ -4,32 +4,39 @@ import asyncio
 from concurrent.futures import Executor
 from typing import ClassVar
 
+from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
-from textual.containers import VerticalScroll
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Static
+from textual.widgets import ContentSwitcher, Static
 
 from parqx.data.parquet import ParquetSource
-from parqx.metadata_report import overview_table
+from parqx.data.schema import SchemaNode
+from parqx.metadata_report import SCHEMA_HEADINGS, overview_table, schema_row
 from parqx.tui.cell_formatter import escape_controls
+from parqx.tui.sources.metadata_list import MetadataList
 
 
 class MetadataDialog(ModalScreen[None]):
     """Keep the underlying table and its value browser mounted and untouched."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape", "dismiss", "Close", show=False, priority=True)
+        Binding("escape", "dismiss", "Close", show=False, priority=True),
+        Binding("left", "section(-1)", show=False, priority=True),
+        Binding("right", "section(1)", show=False, priority=True),
+        Binding("enter", "details", show=False),
+        Binding("backspace", "back", show=False),
     ]
 
     DEFAULT_CSS = """
     MetadataDialog {
         align: center middle;
-        & > VerticalScroll {
-            width: 52;
+        & > #metadata-dialog {
+            width: 94;
             max-width: 95%;
-            height: auto;
+            height: 20;
             max-height: 90%;
             padding: 1 2;
             border: round $primary;
@@ -38,8 +45,11 @@ class MetadataDialog(ModalScreen[None]):
         #metadata-title {
             color: $accent;
             text-style: bold;
-            margin-bottom: 1;
+            max-height: 4;
         }
+        #sections { margin: 1 0; }
+        ContentSwitcher { height: 1fr; }
+        #hints { margin-top: 1; color: $text-muted; }
     }
     """
 
@@ -51,30 +61,87 @@ class MetadataDialog(ModalScreen[None]):
         self._source_title = source_title
         self._source = source
         self._executor = executor
-        self._body = Static("Loading overview…", id="overview", markup=False)
+        self._body = Static("Loading metadata…", id="overview", markup=False)
+        self._summary = VerticalScroll(self._body, id="summary")
+        self._schema = MetadataList[SchemaNode](
+            "schema", SCHEMA_HEADINGS, (35, 22, 25, 18), schema_row
+        )
+        self._sections = (("Overview", self._summary), ("Schema", self._schema))
+        self._index = 0
+        self._tabs = Static(id="sections")
+        self._hints = Static("Esc Close", id="hints")
+        self._details = Static(id="details", markup=False)
+        self._reader = VerticalScroll(self._details, id="reader")
+        self._switcher = ContentSwitcher(
+            *(view for _, view in self._sections), self._reader, initial="summary"
+        )
+        self._ready = False
 
     def compose(self) -> ComposeResult:
-        """Identify the file while its footer is being read."""
-        with VerticalScroll() as dialog:
-            dialog.border_subtitle = "Esc Close"
+        """Keep the file name and navigation outside the scrolling body."""
+        with Vertical(id="metadata-dialog"):
             yield Static(
                 f"Metadata · {escape_controls(self._source_title)}",
                 id="metadata-title",
                 markup=False,
             )
-            yield self._body
+            yield self._tabs
+            yield self._switcher
+            yield self._hints
 
     @work(description="Inspect Parquet metadata")
     async def on_mount(self) -> None:
         """Load only on request and keep any read failure inside this dialog."""
         try:
-            overview = await asyncio.get_running_loop().run_in_executor(
-                self._executor, self._source.read_overview
+            metadata = await asyncio.get_running_loop().run_in_executor(
+                self._executor, self._source.read_metadata
             )
         except Exception as exc:
             reason = str(exc) or type(exc).__name__
             self._body.update(f"Read error: {escape_controls(reason)}")
         else:
-            table = overview_table(overview)
+            table = overview_table(metadata)
             table.expand = True
             self._body.update(table)
+            self._schema.load(metadata.schema)
+            self._ready = True
+            self.action_section(0)
+
+    def action_section(self, delta: int) -> None:
+        """Switch views without unmounting the previous list or moving its cursor."""
+        if not self._ready:
+            return
+        self._index = (self._index + delta) % len(self._sections)
+        _, view = self._sections[self._index]
+        tabs = Text()
+        for index, (title, _) in enumerate(self._sections):
+            tabs.append(f" {title} ", "bold reverse" if index == self._index else "dim")
+            tabs.append("  ")
+        self._tabs.update(tabs)
+        hints = "← → Sections    ↑ ↓ Move"
+        if view is self._schema:
+            hints += "    Enter Details"
+        self._hints.update(hints + "    Esc Close")
+        self._switcher.current = view.id
+        view.focus(scroll_visible=False)
+
+    def action_details(self) -> None:
+        """Expand only the selected field's full path and types."""
+        if self._switcher.visible_content is not self._schema:
+            return
+        if (field := self._schema.selected) is None:
+            return
+        path = " → ".join(escape_controls(name) for name in field.path)
+        _, physical, logical, repetition = schema_row(field)
+        self._details.update(
+            f"Path\n{path}\n\nPhysical    {physical}\nLogical     {logical}\nRepetition  {repetition}"
+        )
+        self._switcher.current = self._reader.id
+        self._reader.scroll_home(animate=False)
+        self._reader.focus(scroll_visible=False)
+        self._hints.update("← → Sections    ↑ ↓ Scroll    Backspace Back    Esc Close")
+
+    def action_back(self) -> None:
+        """Restore the parent list at its retained position."""
+        if self._switcher.visible_content is self._reader:
+            self.action_section(0)

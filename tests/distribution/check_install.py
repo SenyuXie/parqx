@@ -43,6 +43,7 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.data.duckdb",
     "parqx.data.metadata",
     "parqx.data.parquet",
+    "parqx.data.schema",
     "parqx.data.view",
     "parqx.logger",
     "parqx.metadata_report",
@@ -55,6 +56,7 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.tui.query.workspace",
     "parqx.tui.sources",
     "parqx.tui.sources.metadata",
+    "parqx.tui.sources.metadata_list",
     "parqx.tui.sources.pane",
     "parqx.tui.sources.read_schedule",
     "parqx.tui.sources.tree",
@@ -133,7 +135,14 @@ def check_cli_entry_points() -> None:
             assert "metadata" in help_text.partition("Commands")[2], help_text
             assert "--full" in run(*entry, "metadata", "--help")
             report = run(*entry, "metadata", sample.name)
-            for expected in (sample.name, "Overview", "DuckDB", "150"):
+            for expected in (
+                sample.name,
+                "Overview",
+                "DuckDB",
+                "150",
+                "Schema",
+                "sepal.length",
+            ):
                 assert expected in report, report
     print("OK: both CLI entry points display help, version and the Iris overview")
 

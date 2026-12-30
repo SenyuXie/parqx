@@ -124,7 +124,19 @@ def test_metadata_can_inspect_decimal_precision_unsupported_by_browsing() -> Non
     )
     result = runner.invoke(app, ["metadata", str(path)])
     assert result.exit_code == 0, result.output
-    assert "Rows 1" in " ".join(result.stdout.split())
+    report = " ".join(result.stdout.split())
+    assert "Rows 1" in report
+    assert "large FIXED_LEN_BYTE_ARRAY DECIMAL(50, 2) OPTIONAL" in report
+
+
+def test_metadata_report_indents_the_original_schema(empty_parquet: Path) -> None:
+    result = runner.invoke(app, ["metadata", empty_parquet.name, "--full"])
+    assert result.exit_code == 0, result.output
+    schema = result.stdout.partition("Schema")[2]
+    assert "profile — — OPTIONAL" in " ".join(schema.split())
+    assert "\n  name " in schema
+    assert "\n  active " in schema
+    assert "\nnote " in schema
 
 
 def test_metadata_all_failures_go_to_stderr() -> None:

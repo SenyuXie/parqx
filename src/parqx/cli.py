@@ -14,9 +14,9 @@ from typer.core import TyperGroup
 
 from parqx.catalog import distinct_files
 from parqx.config import ParqxConfig, load_config
-from parqx.data.metadata import read_overview
+from parqx.data.metadata import read_metadata
 from parqx.logger import setup_logging
-from parqx.metadata_report import overview_table
+from parqx.metadata_report import overview_table, schema_table
 from parqx.tui.app import Parqx
 from parqx.tui.cell_formatter import escape_controls
 
@@ -88,7 +88,7 @@ def report(
         Literal["table"], typer.Option("--output", "-o", help="Report format.")
     ] = "table",
     full: Annotated[
-        bool, typer.Option("--full", help="Show the full report (currently Overview).")
+        bool, typer.Option("--full", help="Show the full metadata report.")
     ] = False,
     config: ConfigOption = None,
     memory_limit: MemoryOption = None,
@@ -103,7 +103,7 @@ def report(
         try:
             if source.error is not None:
                 raise OSError(source.error)
-            overview = read_overview(
+            metadata_report = read_metadata(
                 source.resolved,
                 memory_limit=settings.memory_limit,
                 threads=settings.threads,
@@ -119,7 +119,8 @@ def report(
         console.print(
             Text(f"Metadata · {escape_controls(source.supplied)}", style="bold")
         )
-        console.print(overview_table(overview))
+        console.print(overview_table(metadata_report))
+        console.print(schema_table(metadata_report))
     if failed:
         raise typer.Exit(code=1)
 
