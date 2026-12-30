@@ -52,3 +52,31 @@ def grouped_parquet(tmp_path: Path) -> Path:
         table, path, row_group_size=17, compression={"n": "snappy", "name": "gzip"}
     )
     return path
+
+
+@pytest.fixture
+def entries_parquet(tmp_path: Path) -> Path:
+    """File-level entries with duplicate keys, missing, binary and long values."""
+    path = tmp_path / "entries.parquet"
+    entries: list[tuple[str | bytes, str | bytes]] = [
+        ("tag", "first"),
+        ("tag", "second"),
+        ("empty", ""),
+        ("missing", ""),
+        ("00ff", "00ff"),
+        (b"\x00\xff", b"\x00\xff"),
+        ("json", '{"count": 2}'),
+        *(("part", str(i)) for i in range(20)),
+        ("notes", "[bold]你好[/bold]\n\x1b[31m" + "Ω" * 2500 + "\nEND OF NOTES"),
+    ]
+    pq.write_table(pa.table({"id": [1]}, metadata=entries), path)
+
+    # PyArrow always writes a value. Remove the empty binary field (0x18 0x00)
+    # from just the "missing" entry, then update the Parquet footer length.
+    data = path.read_bytes()
+    start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+    footer = data[start:-8].replace(b"missing\x18\x00", b"missing", 1)
+    path.write_bytes(
+        data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+    )
+    return path

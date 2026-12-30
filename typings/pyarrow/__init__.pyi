@@ -368,6 +368,8 @@ def table(
     | Sequence[Array | ChunkedArray],
     names: Sequence[str] | None = None,
     schema: Schema | None = None,
-    metadata: Mapping[Any, Any] | None = None,
+    metadata: Mapping[Any, Any]
+    | Iterable[tuple[str | bytes, str | bytes]]
+    | None = None,
     nthreads: int | None = None,
 ) -> Table: ...
