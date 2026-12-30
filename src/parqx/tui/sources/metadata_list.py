@@ -42,19 +42,22 @@ class MetadataList[Item](ScrollView):
         headings: tuple[str, ...],
         weights: tuple[int, ...],
         format_row: Callable[[Item], tuple[str, ...]],
+        *,
+        empty_message: str = "No entries.",
     ) -> None:
         """Reserve proportional column widths with a fixed heading row."""
         super().__init__(id=id)
         self._headings = headings
         self._weights = weights
         self._format_row = format_row
+        self._empty_message = empty_message
         self._items: tuple[Item, ...] = ()
         self._cursor = 0
 
     def load(self, items: tuple[Item, ...]) -> None:
         """Attach the file's items without preformatting their contents."""
         self._items = items
-        self.virtual_size = Size(1, len(items) + 1)
+        self.virtual_size = Size(1, max(1, len(items)) + 1)
         self.refresh()
 
     @property
@@ -101,6 +104,10 @@ class MetadataList[Item](ScrollView):
             cells = self._format_row(self._items[index])
             if index == self._cursor:
                 style += self.get_component_rich_style("metadata-list--highlighted")
+        elif index == 0:
+            return Strip([Segment(self._empty_message, style)]).adjust_cell_length(
+                width, style
+            )
         else:
             return Strip.blank(width, style)
 

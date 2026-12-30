@@ -88,7 +88,10 @@ previews, including private batch budgeting and compaction helpers.
 and CLI independently of the browsing schema. It treats the inspected path as
 a literal file so its size and footer agree. `data.schema` reconstructs the
 original path segments from child counts in file order. `data.row_groups`
-summarizes compressed chunk sizes and codecs. Verify footer values and
+summarizes compressed chunk sizes and codecs. `data.key_value` preserves
+ordered, repeated entries. DuckDB reports both absent and empty values as
+empty bytes, so the reader checks field presence in the compact Parquet
+footer when necessary. Verify footer values and
 unreadable data pages at this boundary. The mounted source tests use events to
 hold a footer read while dismissing Metadata, switching files or replacing the
 source. Browsing and inspection have separate pools, each bounded by

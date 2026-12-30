@@ -322,6 +322,61 @@ async def test_row_group_section_retains_selection_and_scroll(
         assert next(iter(last)).style == next(iter(first)).style
 
 
+async def test_file_without_key_values_shows_an_empty_section(
+    iris_parquet: Path,
+) -> None:
+    app = Parqx([iris_parquet])
+    async with app.run_test() as pilot:
+        await wait_for_source_table(app, pilot)
+        entries = await open_section(pilot, "#key-value", "left")
+        assert entries.render_line(1).text.strip() == "No key-value metadata."
+        await pilot.press("enter")
+        assert entries.has_focus
+
+
+async def test_key_values_open_complete_literal_text_and_restore_position(
+    entries_parquet: Path,
+) -> None:
+    app = Parqx([entries_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        entries = await open_section(pilot, "#key-value", "left")
+        assert [" ".join(entries.render_line(i).text.split()) for i in range(1, 8)] == [
+            "tag first",
+            "tag second",
+            'empty ""',
+            "missing —",
+            "00ff 00ff",
+            "binary 0x00ff binary 0x00ff",
+            'json {"count": 2}',
+        ]
+        await pilot.press("end", "up")
+        offset = entries.scroll_offset
+        assert offset.y > 0
+        assert entries.render_line(entries.size.height - 2).text.rstrip().endswith("…")
+        await pilot.press("enter")
+        reader = app.screen.query_one("#reader", VerticalScroll)
+        details = app.screen.query_one("#details", Static)
+        assert reader.has_focus
+        assert reader.max_scroll_x == 0
+        assert reader.max_scroll_y > 0
+        lines = [
+            details.render_line(i).text.rstrip() for i in range(details.size.height)
+        ]
+        assert "[bold]你好[/bold]" in lines
+        assert any(line.startswith(r"\x1b[31m") for line in lines)
+        assert "".join(lines).count("Ω") == 2500
+        await pilot.press("end")
+        await wait_for(lambda: reader.scroll_y == reader.max_scroll_y, pilot)
+        assert "END OF NOTES" in lines[reader.scroll_offset.y :]
+        await pilot.press("backspace")
+        assert entries.has_focus
+        assert entries.scroll_offset == offset
+        await pilot.press("enter")
+        assert reader.scroll_y == 0
+        assert "notes" in visible_text(details)
+
+
 async def test_browsing_and_scrolling_skip_metadata_reads(iris_parquet: Path) -> None:
     app = Parqx([iris_parquet], config=ParqxConfig(page_rows=32))
     with patch.object(

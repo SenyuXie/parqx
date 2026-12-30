@@ -47,6 +47,11 @@ same position in the list.
 and compression codec. The size includes all compressed column chunks in the
 group. `Mixed` means the chunks use different codecs.
 
+**Key-Value** previews file metadata in its original order, including duplicate
+keys and entries added by the writer. Press `Enter` to read a complete entry.
+An ellipsis marks a shortened preview. Empty text appears as `""`, a missing
+value as `—`, and binary keys or values as `binary 0x` followed by hex digits.
+
 You can close Metadata while it loads. If a read fails, press `Esc` and then
 `m` to try again. If the file has changed, close its tab and reopen it from
 Sources to inspect the new version.
@@ -56,11 +61,12 @@ To print the same information from the shell, run
 ```bash
 parqx metadata data/iris.parquet
 parqx metadata users.parquet orders.parquet
+parqx metadata --full users.parquet
 ```
 
 The report reads the Parquet footer without scanning rows. It uses table output
-by default (`-o table` or `--output table`). The `--full` report currently shows
-the same sections. Pass `--config`, `--memory-limit` or `--threads` after
+by default (`-o table` or `--output table`). Use `--full` to wrap complete
+key-value entries across lines. Pass `--config`, `--memory-limit` or `--threads` after
 `metadata` to override the session settings.
 
 Each distinct file gets one report, in input order, titled with the first path

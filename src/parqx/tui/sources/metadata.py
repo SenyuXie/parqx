@@ -12,12 +12,16 @@ from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import ContentSwitcher, Static
 
+from parqx.data.key_value import KeyValue
 from parqx.data.parquet import ParquetSource
 from parqx.data.row_groups import RowGroup
 from parqx.data.schema import SchemaNode
 from parqx.metadata_report import (
+    ENTRY_HEADINGS,
     GROUP_HEADINGS,
+    NO_ENTRIES,
     SCHEMA_HEADINGS,
+    entry_row,
     group_row,
     overview_table,
     schema_row,
@@ -76,10 +80,14 @@ class MetadataDialog(ModalScreen[None]):
         self._groups = MetadataList[RowGroup](
             "row-groups", GROUP_HEADINGS, (10, 19, 49, 22), group_row
         )
+        self._entries = MetadataList[KeyValue](
+            "key-value", ENTRY_HEADINGS, (1, 2), entry_row, empty_message=NO_ENTRIES
+        )
         self._sections = (
             ("Overview", self._summary),
             ("Schema", self._schema),
             ("Row Groups", self._groups),
+            ("Key-Value", self._entries),
         )
         self._index = 0
         self._tabs = Static(id="sections")
@@ -119,6 +127,7 @@ class MetadataDialog(ModalScreen[None]):
             self._body.update(table)
             self._schema.load(metadata.schema)
             self._groups.load(metadata.row_groups)
+            self._entries.load(metadata.key_value_metadata)
             self._ready = True
             self.action_section(0)
 
@@ -134,23 +143,27 @@ class MetadataDialog(ModalScreen[None]):
             tabs.append("  ")
         self._tabs.update(tabs)
         hints = "← → Sections    ↑ ↓ Move"
-        if view is self._schema:
+        if view is self._schema or (
+            view is self._entries and self._entries.selected is not None
+        ):
             hints += "    Enter Details"
         self._hints.update(hints + "    Esc Close")
         self._switcher.current = view.id
         view.focus(scroll_visible=False)
 
     def action_details(self) -> None:
-        """Expand only the selected field's full path and types."""
-        if self._switcher.visible_content is not self._schema:
+        """Format the selected field or entry only when opened."""
+        view = self._switcher.visible_content
+        if view is self._schema and (field := self._schema.selected) is not None:
+            path = " → ".join(escape_controls(name) for name in field.path)
+            _, physical, logical, repetition = schema_row(field)
+            text = f"Path\n{path}\n\nPhysical    {physical}\nLogical     {logical}\nRepetition  {repetition}"
+        elif view is self._entries and (entry := self._entries.selected) is not None:
+            key, value = entry_row(entry, preview=False)
+            text = f"Key\n{key}\n\nValue\n{value}"
+        else:
             return
-        if (field := self._schema.selected) is None:
-            return
-        path = " → ".join(escape_controls(name) for name in field.path)
-        _, physical, logical, repetition = schema_row(field)
-        self._details.update(
-            f"Path\n{path}\n\nPhysical    {physical}\nLogical     {logical}\nRepetition  {repetition}"
-        )
+        self._details.update(text)
         self._switcher.current = self._reader.id
         self._reader.scroll_home(animate=False)
         self._reader.focus(scroll_visible=False)

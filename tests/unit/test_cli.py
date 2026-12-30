@@ -69,6 +69,44 @@ def test_metadata_prints_the_stored_overview_without_starting_the_app(
     assert_iris_overview(report)
     assert "Row Groups" in report
     assert "0 150 1.84 KiB (1,885 B) SNAPPY" in report
+    assert "No key-value metadata." in report
+
+
+def test_metadata_previews_ordered_entries_on_one_line(entries_parquet: Path) -> None:
+    result = runner.invoke(app, ["metadata", entries_parquet.name])
+    assert result.exit_code == 0, result.output
+    section = result.stdout.partition("Key-Value")[2]
+    rows = [" ".join(line.split()) for line in section.splitlines() if line.strip()]
+    assert rows[1:8] == [
+        "tag first",
+        "tag second",
+        'empty ""',
+        "missing —",
+        "00ff 00ff",
+        "binary 0x00ff binary 0x00ff",
+        'json {"count": 2}',
+    ]
+    assert rows[-2].startswith(r"notes [bold]你好[/bold]\n\x1b[31m")
+    assert rows[-2].endswith("…")
+    assert rows[-1].startswith("ARROW:schema ")
+    assert "END OF NOTES" not in section
+
+
+def test_full_metadata_wraps_complete_entries_as_literal_text(
+    entries_parquet: Path,
+) -> None:
+    result = runner.invoke(app, ["metadata", entries_parquet.name, "--full"])
+    assert result.exit_code == 0, result.output
+    section = result.stdout.partition("Key-Value")[2]
+    assert any(
+        line.rstrip().endswith("[bold]你好[/bold]") for line in section.splitlines()
+    )
+    assert r"\x1b[31m" in section
+    assert section.count("Ω") == 2500
+    assert "END OF NOTES" in section
+    assert "…" not in section
+    assert 'json {"count": 2}' in " ".join(section.split())
+    assert "binary 0x00ff binary 0x00ff" in " ".join(section.split())
 
 
 @pytest.mark.parametrize("options", [[], ["--full"]])

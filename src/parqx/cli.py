@@ -87,14 +87,17 @@ def report(
         Literal["table"], typer.Option("--output", "-o", help="Report format.")
     ] = "table",
     full: Annotated[
-        bool, typer.Option("--full", help="Show the full metadata report.")
+        bool,
+        typer.Option(
+            "--full", help="Wrap complete key-value entries instead of previews."
+        ),
     ] = False,
     config: ConfigOption = None,
     memory_limit: MemoryOption = None,
     threads: ThreadsOption = None,
 ) -> None:
     """Print stored metadata for each distinct file in input order."""
-    _ = output, full
+    _ = output
     settings = _settings(config, memory_limit=memory_limit, threads=threads)
     console = Console()
     failed = False
@@ -115,7 +118,7 @@ def report(
             )
             failed = True
             continue
-        print_report(console, source.supplied, metadata_report)
+        print_report(console, source.supplied, metadata_report, full=full)
     if failed:
         raise typer.Exit(code=1)
 

@@ -7,6 +7,7 @@ from rich.filesize import pick_unit_and_suffix
 from rich.table import Table
 from rich.text import Text
 
+from parqx.data.key_value import KeyValue
 from parqx.data.metadata import ParquetMetadata
 from parqx.data.row_groups import RowGroup
 from parqx.data.schema import SchemaNode
@@ -43,6 +44,8 @@ def overview_table(overview: ParquetMetadata) -> Table:
 
 SCHEMA_HEADINGS = ("Field", "Physical", "Logical", "Repetition")
 GROUP_HEADINGS = ("Group", "Rows", "Compressed size", "Compression")
+ENTRY_HEADINGS = ("Key", "Value")
+NO_ENTRIES = "No key-value metadata."
 
 
 def schema_row(node: SchemaNode) -> tuple[str, ...]:
@@ -66,6 +69,34 @@ def group_row(group: RowGroup) -> tuple[str, ...]:
     )
 
 
+def _entry_text(value: str | bytes | None, *, preview: bool) -> str:
+    if value is None:
+        return "—"
+    if value == "":
+        return '""'
+    # Bound work even when a writer stores a large binary or text payload.
+    clipped = preview and len(value) > 160
+    if clipped:
+        value = value[:160]
+    if isinstance(value, bytes):
+        text = f"binary 0x{value.hex()}"
+    else:
+        separator = "\\n" if preview else "\n"
+        text = separator.join(
+            escape_controls(line) for line in value.replace("\r\n", "\n").split("\n")
+        )
+        if text in ('""', "—") or text.startswith("binary 0x"):
+            text = f'"{text}"'
+    return text + ("…" if clipped else "")
+
+
+def entry_row(entry: KeyValue, *, preview: bool = True) -> tuple[str, str]:
+    """Keep stored text literal and identify binary keys and values explicitly."""
+    return _entry_text(entry.key, preview=preview), _entry_text(
+        entry.value, preview=preview
+    )
+
+
 def _section_table(
     title: str,
     headings: tuple[str, ...],
@@ -83,15 +114,39 @@ def _section_table(
     return table
 
 
-def print_report(console: Console, path: str, metadata: ParquetMetadata) -> None:
+def _entry_table(entries: tuple[KeyValue, ...], full: bool) -> Table:
+    table = Table(box=None, pad_edge=False, expand=True)
+    for heading, ratio in zip(ENTRY_HEADINGS, (1, 2), strict=True):
+        table.add_column(heading, ratio=ratio, no_wrap=not full)
+    for entry in entries:
+        table.add_row(
+            *(
+                Text(cell, overflow="fold" if full else "ellipsis", no_wrap=not full)
+                for cell in entry_row(entry, preview=not full)
+            )
+        )
+    return table
+
+
+def print_report(
+    console: Console, path: str, metadata: ParquetMetadata, *, full: bool
+) -> None:
     """Print a titled report, keeping file content literal at any width."""
     console.print(Text(f"Metadata · {escape_controls(path)}", style="bold"))
     console.print(overview_table(metadata))
+    console.print()
     console.print(
         _section_table("Schema", SCHEMA_HEADINGS, map(schema_row, metadata.schema))
     )
+    console.print()
     console.print(
         _section_table(
             "Row Groups", GROUP_HEADINGS, map(group_row, metadata.row_groups), numeric=3
         )
     )
+    console.print()
+    console.print("Key-Value", style="bold")
+    if metadata.key_value_metadata:
+        console.print(_entry_table(metadata.key_value_metadata, full))
+    else:
+        console.print(NO_ENTRIES)
