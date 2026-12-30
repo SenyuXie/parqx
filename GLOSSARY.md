@@ -25,6 +25,33 @@ The rows retained for inspection from a successful SQL query. A preview is trunc
 **Data column**:
 A top-level field in a **Source tab** or **Current result**. This excludes the table's row index and fields nested inside a value.
 
+**Parquet metadata**:
+Information about a single file, including its size, writer, row count, **Parquet schema**, **Row groups** and **File key-value metadata**.
+
+**Parquet schema**:
+The field names, nesting, types and repetition rules stored in a Parquet file. Names and types can differ from those shown in a **Source tab**.
+
+**Parquet field path**:
+The ordered field names from a top-level field to a node in the **Parquet schema**. A dot inside a field name stays part of that name.
+
+**Leaf column**:
+A primitive field in the **Parquet schema**. A single nested **Data column** can contain several leaf columns.
+
+**Row group**:
+A horizontal partition of a Parquet file's rows containing one **Column chunk** per **Leaf column**.
+
+**Column chunk**:
+The portion of one **Leaf column** stored in one **Row group**. Each chunk has its own compression codec.
+
+**Row group compressed size**:
+The sum of the compressed sizes of all **Column chunks** in one **Row group**.
+
+**Column statistics**:
+Optional information recorded for a **Column chunk**, including lower and upper bounds and a null count. A missing null count is distinct from zero.
+
+**File key-value metadata**:
+The ordered key-value entries attached to a Parquet file as a whole, including entries supplied by users and writing tools.
+
 **Row value**:
 A table row treated as a special Struct value whose fields correspond to the row's columns. Row values and cell values share the same value browsing model.
 

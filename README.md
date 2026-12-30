@@ -87,8 +87,12 @@ in each row group and complete key-value entries. Pass `--config`,
 size in bytes, counts, writer, schema, row groups with column statistics and
 ordered key-value entries. Field paths are arrays of names, so a literal dot
 stays in its original segment. Bounds are strings to preserve decimal scale
-and fractional time precision. Missing statistics are `null`. Non-UTF-8 keys
-and values use an object such as `{"hex":"00ff"}`. UTF-8 text stays a string.
+and fractional time precision. Floating-point infinities appear as
+`"-Infinity"` and `"+Infinity"`. When a date or timestamp cannot be displayed
+as a calendar value, its bound is the signed count since the Unix epoch,
+in days for dates or in the timestamp unit shown in the schema.
+Missing statistics are `null`. Non-UTF-8 keys and values use an object such
+as `{"hex":"00ff"}`. UTF-8 text stays a string.
 
 Each distinct file gets one report, in input order, titled with the first path
 you supplied. If a file fails, Parqx writes its path and the reason to stderr
