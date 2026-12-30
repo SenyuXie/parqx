@@ -17,6 +17,20 @@ from parqx.data.parquet import ParquetSource
 from parqx.data.view import PageCache
 
 
+def test_browsing_and_metadata_use_the_literal_source_path(tmp_path: Path) -> None:
+    path = tmp_path / "sales[1].parquet"
+    table = pa.table({"amount": [42, 73]})
+    pq.write_table(table, path)
+    pq.write_table(pa.table({"other": [9]}), tmp_path / "sales1.parquet")
+
+    source = ParquetSource(
+        path, page_rows=10, page_bytes=1024, memory_limit="64MB", threads=1
+    )
+    assert source.row_count == source.read_metadata().num_rows == 2
+    assert source.schema.names == ["amount"]
+    assert source.read_window(0, 2).table.equals(table)
+
+
 def test_metadata_and_ordered_cross_group_windows(tmp_path: Path) -> None:
     path = tmp_path / "groups.parquet"
     table = pa.table({"n": range(100), "name": [f"row-{i}" for i in range(100)]})

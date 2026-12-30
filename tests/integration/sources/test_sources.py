@@ -29,7 +29,25 @@ from tests.helpers import (
     visible_text,
     wait_for,
     wait_for_query_error,
+    wait_for_source_table,
 )
+
+
+async def test_sql_reads_the_same_literal_file_as_the_source_tab(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "amount=51"
+    directory.mkdir()
+    path = directory / "sales[1].parquet"
+    pq.write_table(pa.table({"amount": [42]}), path)
+    pq.write_table(pa.table({"amount": [9]}), directory / "sales1.parquet")
+
+    app = Parqx([path])
+    async with app.run_test() as pilot:
+        source = await wait_for_source_table(app, pilot)
+        assert source.get_cell_at(Coordinate(0, 0)).as_py() == 42
+        result = await run_query(app, pilot, 'SELECT amount FROM "sales[1]"')
+        assert result.get_cell_at(Coordinate(0, 0)).as_py() == 42
 
 
 async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(

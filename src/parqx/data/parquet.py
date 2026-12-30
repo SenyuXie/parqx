@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pyarrow as pa
 
-from parqx.data.duckdb import connect, read_preview
+from parqx.data.duckdb import connect, literal_path, parquet_relation, read_preview
 from parqx.data.metadata import ParquetMetadata, read_metadata
 from parqx.data.view import DataPage
 
@@ -44,7 +44,7 @@ class ParquetSource:
             unsupported = connection.execute(
                 "SELECT name, precision FROM parquet_schema(?) "
                 "WHERE precision > 38 LIMIT 1",
-                [str(path)],
+                [literal_path(path)],
             ).fetchone()
             if unsupported is not None:
                 raise ValueError(
@@ -52,14 +52,12 @@ class ParquetSource:
                     f"{unsupported[1]}; DuckDB browsing supports at most 38."
                 )
             metadata_rows = connection.execute(
-                "SELECT num_rows FROM parquet_file_metadata(?)", [str(path)]
+                "SELECT num_rows FROM parquet_file_metadata(?)", [literal_path(path)]
             ).fetchall()
             if not metadata_rows:
                 raise ValueError("The Parquet file has no metadata")
             self.row_count = int(metadata_rows[0][0])
-            relation = connection.read_parquet(
-                str(self.path), hive_partitioning=False
-            ).limit(0)
+            relation = parquet_relation(connection, path).limit(0)
             with relation.to_arrow_reader(_BATCH_ROWS) as reader:
                 self.schema = reader.schema
         self._check_unchanged()
@@ -99,9 +97,9 @@ class ParquetSource:
         ) as connection:
             # Insertion order is enabled by connect(). OFFSET also works when the
             # file contains a real column named file_row_number.
-            relation = connection.read_parquet(
-                str(self.path), hive_partitioning=False
-            ).limit(stop - start, offset=start)
+            relation = parquet_relation(connection, self.path).limit(
+                stop - start, offset=start
+            )
             with relation.to_arrow_reader(_BATCH_ROWS) as reader:
                 table, _ = read_preview(
                     reader, row_limit=stop - start, byte_limit=self.page_bytes

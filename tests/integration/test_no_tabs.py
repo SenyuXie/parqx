@@ -10,6 +10,7 @@ import pytest
 from textual.coordinate import Coordinate
 from textual.widgets import Button, Static, TabbedContent
 
+from parqx.data.duckdb import literal_path
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
 from parqx.tui.query.workspace import QueryWorkspace
@@ -182,7 +183,7 @@ async def test_source_load_finishes_after_all_views_close_without_reopening_them
     def delayed_metadata(
         connection: duckdb.DuckDBPyConnection, query: str, parameters: Any = None
     ) -> duckdb.DuckDBPyConnection:
-        if "parquet_schema" in query and parameters[0] == str(pending):
+        if "parquet_schema" in query and parameters[0] == literal_path(pending):
             started.set()
             assert release.wait(timeout=15)
         return execute(connection, query, parameters)

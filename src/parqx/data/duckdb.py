@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import contextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
@@ -12,6 +13,25 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 type TruncationReason = Literal["row limit", "byte budget"]
+
+
+def literal_path(path: Path) -> list[dict[str, str]]:
+    """Bind one file to DuckDB without expanding glob patterns.
+
+    DuckDB treats strings as patterns even in parameters. A list of filename
+    structs identifies the files directly, including literal POSIX backslashes.
+    """
+    return [{"filename": str(path)}]
+
+
+def parquet_relation(
+    connection: duckdb.DuckDBPyConnection, path: Path
+) -> duckdb.DuckDBPyRelation:
+    """Read one file lazily without deriving partition columns from its path."""
+    return connection.query(
+        "SELECT * FROM read_parquet(?, hive_partitioning=false)",
+        params=[literal_path(path)],
+    )
 
 
 @contextmanager
