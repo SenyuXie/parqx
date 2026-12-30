@@ -67,6 +67,20 @@ def test_metadata_prints_the_stored_overview_without_starting_the_app(
     report = " ".join(unstyle(result.stdout).split())
     assert "iris.parquet" in report
     assert_iris_overview(report)
+    assert "Row Groups" in report
+    assert "0 150 1.84 KiB (1,885 B) SNAPPY" in report
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+def test_metadata_reports_all_mixed_groups(
+    grouped_parquet: Path, options: list[str]
+) -> None:
+    result = runner.invoke(app, ["metadata", grouped_parquet.name, *options])
+    assert result.exit_code == 0, result.output
+    groups = [line.split() for line in result.stdout.splitlines() if "Mixed" in line]
+    assert [row[:2] for row in groups] == [
+        [str(i), count] for i, count in enumerate(["17"] * 5 + ["15"])
+    ]
 
 
 @pytest.mark.parametrize("args", [["metadata"], ["metadata", "-o", "csv", "file"]])

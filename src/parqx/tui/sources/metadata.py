@@ -13,8 +13,15 @@ from textual.screen import ModalScreen
 from textual.widgets import ContentSwitcher, Static
 
 from parqx.data.parquet import ParquetSource
+from parqx.data.row_groups import RowGroup
 from parqx.data.schema import SchemaNode
-from parqx.metadata_report import SCHEMA_HEADINGS, overview_table, schema_row
+from parqx.metadata_report import (
+    GROUP_HEADINGS,
+    SCHEMA_HEADINGS,
+    group_row,
+    overview_table,
+    schema_row,
+)
 from parqx.tui.cell_formatter import escape_controls
 from parqx.tui.sources.metadata_list import MetadataList
 
@@ -66,7 +73,14 @@ class MetadataDialog(ModalScreen[None]):
         self._schema = MetadataList[SchemaNode](
             "schema", SCHEMA_HEADINGS, (35, 22, 25, 18), schema_row
         )
-        self._sections = (("Overview", self._summary), ("Schema", self._schema))
+        self._groups = MetadataList[RowGroup](
+            "row-groups", GROUP_HEADINGS, (10, 19, 49, 22), group_row
+        )
+        self._sections = (
+            ("Overview", self._summary),
+            ("Schema", self._schema),
+            ("Row Groups", self._groups),
+        )
         self._index = 0
         self._tabs = Static(id="sections")
         self._hints = Static("Esc Close", id="hints")
@@ -104,6 +118,7 @@ class MetadataDialog(ModalScreen[None]):
             table.expand = True
             self._body.update(table)
             self._schema.load(metadata.schema)
+            self._groups.load(metadata.row_groups)
             self._ready = True
             self.action_section(0)
 

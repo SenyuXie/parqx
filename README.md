@@ -43,6 +43,10 @@ Use `↑`, `↓`, `PageUp`, `PageDown`, `Home` and `End` to navigate. Press
 `Enter` on a field to read its full path and types. `Backspace` returns to the
 same position in the list.
 
+**Row Groups** lists each zero-based group number, row count, compressed size
+and compression codec. The size includes all compressed column chunks in the
+group. `Mixed` means the chunks use different codecs.
+
 You can close Metadata while it loads. If a read fails, press `Esc` and then
 `m` to try again. If the file has changed, close its tab and reopen it from
 Sources to inspect the new version.

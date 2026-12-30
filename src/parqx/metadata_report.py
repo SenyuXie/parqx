@@ -1,10 +1,14 @@
 """Rich presentation shared by the Metadata dialog and terminal report."""
 
+from collections.abc import Iterable
+
+from rich.console import Console
 from rich.filesize import pick_unit_and_suffix
 from rich.table import Table
 from rich.text import Text
 
 from parqx.data.metadata import ParquetMetadata
+from parqx.data.row_groups import RowGroup
 from parqx.data.schema import SchemaNode
 from parqx.tui.cell_formatter import escape_controls
 
@@ -38,6 +42,7 @@ def overview_table(overview: ParquetMetadata) -> Table:
 
 
 SCHEMA_HEADINGS = ("Field", "Physical", "Logical", "Repetition")
+GROUP_HEADINGS = ("Group", "Rows", "Compressed size", "Compression")
 
 
 def schema_row(node: SchemaNode) -> tuple[str, ...]:
@@ -51,16 +56,42 @@ def schema_row(node: SchemaNode) -> tuple[str, ...]:
     )
 
 
-def schema_table(metadata: ParquetMetadata) -> Table:
-    """Print every node, wrapping long names and annotations."""
-    table = Table(
-        *SCHEMA_HEADINGS,
-        title="Schema",
-        title_justify="left",
-        title_style="bold",
-        box=None,
-        pad_edge=False,
+def group_row(group: RowGroup) -> tuple[str, ...]:
+    """Describe the stored chunks in one row group."""
+    return (
+        str(group.id),
+        f"{group.num_rows:,}",
+        _file_size(group.compressed_size_bytes),
+        group.compression,
     )
-    for node in metadata.schema:
-        table.add_row(*(Text(cell, overflow="fold") for cell in schema_row(node)))
+
+
+def _section_table(
+    title: str,
+    headings: tuple[str, ...],
+    rows: Iterable[tuple[str, ...]],
+    *,
+    numeric: int = 0,
+) -> Table:
+    table = Table(
+        title=title, title_justify="left", title_style="bold", box=None, pad_edge=False
+    )
+    for index, heading in enumerate(headings):
+        table.add_column(heading, justify="right" if index < numeric else "left")
+    for row in rows:
+        table.add_row(*(Text(cell, overflow="fold") for cell in row))
     return table
+
+
+def print_report(console: Console, path: str, metadata: ParquetMetadata) -> None:
+    """Print a titled report, keeping file content literal at any width."""
+    console.print(Text(f"Metadata · {escape_controls(path)}", style="bold"))
+    console.print(overview_table(metadata))
+    console.print(
+        _section_table("Schema", SCHEMA_HEADINGS, map(schema_row, metadata.schema))
+    )
+    console.print(
+        _section_table(
+            "Row Groups", GROUP_HEADINGS, map(group_row, metadata.row_groups), numeric=3
+        )
+    )

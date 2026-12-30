@@ -87,7 +87,8 @@ previews, including private batch budgeting and compaction helpers.
 `data.metadata` reads the stored Parquet footer for the Metadata dialog
 and CLI independently of the browsing schema. It treats the inspected path as
 a literal file so its size and footer agree. `data.schema` reconstructs the
-original path segments from child counts in file order. Verify footer values and
+original path segments from child counts in file order. `data.row_groups`
+summarizes compressed chunk sizes and codecs. Verify footer values and
 unreadable data pages at this boundary. The mounted source tests use events to
 hold a footer read while dismissing Metadata, switching files or replacing the
 source. Browsing and inspection have separate pools, each bounded by

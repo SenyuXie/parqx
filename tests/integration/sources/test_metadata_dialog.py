@@ -290,6 +290,38 @@ async def test_long_schema_paths_wrap_and_preserve_the_highlight(
         assert "field_0" in visible_text(details)
 
 
+async def test_row_group_shows_compressed_bytes_and_codec(iris_parquet: Path) -> None:
+    app = Parqx([iris_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        groups = await open_section(pilot, "#row-groups", "right", "right")
+        assert (
+            " ".join(groups.render_line(1).text.split())
+            == "0 150 1.84 KiB (1,885 B) SNAPPY"
+        )
+
+
+async def test_row_group_section_retains_selection_and_scroll(
+    grouped_parquet: Path,
+) -> None:
+    app = Parqx([grouped_parquet])
+    async with app.run_test(size=(80, 16)) as pilot:
+        await wait_for_source_table(app, pilot)
+        groups = await open_section(pilot, "#row-groups", "right", "right")
+        first = groups.render_line(1)
+        assert first.text.split()[:2] == ["0", "17"]
+        await pilot.press("end")
+        offset = groups.scroll_offset
+        assert offset.y > 0
+        await pilot.press("left", "right")
+        assert groups.has_focus
+        assert groups.scroll_offset == offset
+        last = groups.render_line(groups.size.height - 1)
+        assert last.text.split()[:2] == ["5", "15"]
+        assert "Mixed" in last.text
+        assert next(iter(last)).style == next(iter(first)).style
+
+
 async def test_browsing_and_scrolling_skip_metadata_reads(iris_parquet: Path) -> None:
     app = Parqx([iris_parquet], config=ParqxConfig(page_rows=32))
     with patch.object(

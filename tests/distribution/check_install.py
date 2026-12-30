@@ -43,6 +43,7 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.data.duckdb",
     "parqx.data.metadata",
     "parqx.data.parquet",
+    "parqx.data.row_groups",
     "parqx.data.schema",
     "parqx.data.view",
     "parqx.logger",
@@ -142,6 +143,8 @@ def check_cli_entry_points() -> None:
                 "150",
                 "Schema",
                 "sepal.length",
+                "Row Groups",
+                "SNAPPY",
             ):
                 assert expected in report, report
     print("OK: both CLI entry points display help, version and the Iris overview")
