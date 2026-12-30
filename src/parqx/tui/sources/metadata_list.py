@@ -171,7 +171,10 @@ class MetadataList[Item](ScrollView):
     def _reveal(self) -> None:
         if self.size.height > 1:
             top = max(self.scroll_offset.y, self._highlight - self.size.height + 2)
-            self.scroll_to(y=min(top, self._highlight), animate=False, immediate=True)
+            # The scrollbar may still be hidden after an empty filter result.
+            self.scroll_to(
+                y=min(top, self._highlight), animate=False, force=True, immediate=True
+            )
 
     def render_line(self, y: int) -> Strip:
         """Fit a single row in terminal cells, marking clipped text."""

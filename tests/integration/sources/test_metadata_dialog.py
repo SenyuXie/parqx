@@ -332,6 +332,27 @@ async def test_schema_filter_keeps_ancestors_and_restores_the_original_field(
         assert not app.screen.is_modal
 
 
+async def test_correcting_a_schema_filter_reveals_the_nested_match(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "nested.parquet"
+    # The ancestors alone fill the filtered viewport at 80 by 24.
+    value: dict[str, object] = {"zip": 12345}
+    for depth in range(7):
+        value = {f"level_{depth}": value}
+    pq.write_table(pa.table({"address": [value]}), path)
+    app = Parqx([path])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        schema = await open_section(pilot, "#schema", "right")
+        await pilot.press("/", "z", "q")
+        assert "No matches." in visible_text(schema)
+        await pilot.press("backspace")
+        assert "zip" in visible_text(schema)
+        await pilot.press("enter")
+        assert "zip" in visible_text(app.screen.query_one(ScalarReader))
+
+
 async def test_keyboard_filter_journey_at_80_columns(tmp_path: Path) -> None:
     path = tmp_path / "wide.parquet"
     pq.write_table(
