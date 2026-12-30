@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.text import Text
 from typer.core import TyperGroup
 
+from parqx.catalog import distinct_files
 from parqx.config import ParqxConfig, load_config
 from parqx.data.metadata import read_overview
 from parqx.logger import setup_logging
@@ -80,11 +81,9 @@ def _settings(
         raise typer.Exit(code=2) from exc
 
 
-@app.command("metadata", short_help="Print a Parquet file's metadata.")
+@app.command("metadata", short_help="Print metadata for one or more Parquet files.")
 def report(
-    path: Annotated[
-        str, typer.Argument(metavar="PATH", help="Parquet file to inspect.")
-    ],
+    paths: Annotated[list[str], typer.Argument(help="Parquet files to inspect.")],
     output: Annotated[
         Literal["table"], typer.Option("--output", "-o", help="Report format.")
     ] = "table",
@@ -95,20 +94,34 @@ def report(
     memory_limit: MemoryOption = None,
     threads: ThreadsOption = None,
 ) -> None:
-    """Print a Parquet file's stored metadata without opening the TUI."""
-    # Both table modes contain the same Overview section.
+    """Print stored metadata for each distinct file in input order."""
     _ = output, full
     settings = _settings(config, memory_limit=memory_limit, threads=threads)
-    try:
-        overview = read_overview(
-            Path(path), memory_limit=settings.memory_limit, threads=settings.threads
-        )
-    except (OSError, ValueError, duckdb.Error) as exc:
-        typer.echo(escape_controls(f"parqx: cannot read {path}: {exc}"), err=True)
-        raise typer.Exit(code=1) from exc
     console = Console()
-    console.print(Text(f"Metadata · {escape_controls(path)}", style="bold"))
-    console.print(overview_table(overview))
+    failed = False
+    for source in distinct_files(paths):
+        try:
+            if source.error is not None:
+                raise OSError(source.error)
+            overview = read_overview(
+                source.resolved,
+                memory_limit=settings.memory_limit,
+                threads=settings.threads,
+            )
+        except (OSError, ValueError, duckdb.Error) as exc:
+            reason = str(exc) or type(exc).__name__
+            typer.echo(
+                escape_controls(f"parqx: cannot read {source.supplied}: {reason}"),
+                err=True,
+            )
+            failed = True
+            continue
+        console.print(
+            Text(f"Metadata · {escape_controls(source.supplied)}", style="bold")
+        )
+        console.print(overview_table(overview))
+    if failed:
+        raise typer.Exit(code=1)
 
 
 def version_callback(value: bool) -> None:

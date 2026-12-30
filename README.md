@@ -45,12 +45,18 @@ To print the same overview from the shell, run
 
 ```bash
 parqx metadata data/iris.parquet
+parqx metadata users.parquet orders.parquet
 ```
 
 The report reads the Parquet footer without scanning rows. It uses table output
 by default (`-o table` or `--output table`). The `--full` report currently shows
 the same overview. Pass `--config`, `--memory-limit` or `--threads` after
 `metadata` to override the session settings.
+
+Each distinct file gets one report, in input order, titled with the first path
+you supplied. If a file fails, Parqx writes its path and the reason to stderr
+and continues with the remaining files. The exit code is 0 for success, 1 for
+any read failure or 2 for invalid arguments or configuration.
 
 To open a file named `metadata` in the viewer, use `parqx ./metadata`.
 

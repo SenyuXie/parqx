@@ -1,6 +1,6 @@
 """Stable file identities and SQL names, independent of browsing widgets."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
@@ -73,6 +73,46 @@ class SourceEntry:
     """Loaded column metadata retained without a view's Arrow data or page cache."""
 
 
+@dataclass(frozen=True, slots=True)
+class SourcePath:
+    """First supplied spelling and the location used to read one distinct file."""
+
+    supplied: str
+    resolved: Path
+    error: str | None
+
+
+def distinct_files(paths: Iterable[str | Path]) -> Iterator[SourcePath]:
+    """Keep the first occurrence of each resolved path or filesystem identity."""
+    seen_paths: set[Path] = set()
+    seen_files: set[tuple[int, int]] = set()
+    for supplied in paths:
+        path = Path(supplied)
+        error: str | None = None
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as exc:
+            # Keep a failed input visible even when canonicalization fails.
+            resolved = path.absolute()
+            error = str(exc)
+        if resolved in seen_paths:
+            continue
+        seen_paths.add(resolved)
+        try:
+            stat = resolved.stat()
+        except OSError:
+            # Loading reports missing or unreadable files individually.
+            pass
+        else:
+            if stat.st_ino:
+                identity = (stat.st_dev, stat.st_ino)
+                if identity in seen_files:
+                    continue
+                seen_files.add(identity)
+
+        yield SourcePath(str(supplied), resolved, error)
+
+
 class SourceCatalog:
     """Track source availability and metadata reads on the UI thread."""
 
@@ -81,38 +121,15 @@ class SourceCatalog:
         self._entries: dict[str, SourceEntry] = {}
         self._metadata_reads: set[str] = set()
         self._has_opened_source = False
-        seen_paths: set[Path] = set()
-        seen_files: set[tuple[int, int]] = set()
         used_names: set[str] = set()
-        for path in paths:
-            error: str | None = None
-            try:
-                resolved = path.resolve()
-            except (OSError, RuntimeError) as exc:
-                # Keep a failed input visible even when canonicalization fails.
-                resolved = path.absolute()
-                error = str(exc)
-            if resolved in seen_paths:
-                continue
-            seen_paths.add(resolved)
-            try:
-                stat = resolved.stat()
-            except OSError:
-                # Loading reports missing or unreadable files individually.
-                pass
-            else:
-                if stat.st_ino:
-                    identity = (stat.st_dev, stat.st_ino)
-                    if identity in seen_files:
-                        continue
-                    seen_files.add(identity)
-
+        for source in distinct_files(paths):
+            path = Path(source.supplied)
             table_name = _reserve_table_name(path.stem, used_names)
             source_id = f"source-{len(self._entries) + 1}"
-            spec = SourceSpec(source_id, resolved, path.name, table_name)
+            spec = SourceSpec(source_id, source.resolved, path.name, table_name)
             self._entries[source_id] = SourceEntry(spec)
-            if error is not None:
-                self.mark_failed(source_id, error)
+            if source.error is not None:
+                self.mark_failed(source_id, source.error)
 
     @property
     def entries(self) -> tuple[SourceEntry, ...]:

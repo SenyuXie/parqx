@@ -126,14 +126,63 @@ def test_metadata_can_inspect_decimal_precision_unsupported_by_browsing() -> Non
     assert "Rows 1" in " ".join(result.stdout.split())
 
 
-def test_metadata_reports_a_read_failure_on_stderr() -> None:
+def test_metadata_all_failures_go_to_stderr() -> None:
     path = Path("broken.parquet")
     path.write_bytes(b"broken")
-    result = runner.invoke(app, ["metadata", str(path)])
+    result = runner.invoke(app, ["metadata", str(path), "./missing", "missing"])
     assert result.exit_code == 1
     assert result.stdout == ""
     assert str(path) in result.stderr
+    assert "cannot read ./missing:" in result.stderr
+    assert result.stderr.count("cannot read") == 2
+
+
+def test_metadata_prints_only_the_first_spelling_of_each_file(
+    small_parquet: Path, empty_parquet: Path
+) -> None:
+    alias = Path("alias.parquet")
+    try:
+        alias.hardlink_to(small_parquet)
+    except OSError:
+        pytest.skip("Hard links are unavailable")
+    result = runner.invoke(
+        app, ["metadata", "./alias.parquet", empty_parquet.name, str(small_parquet)]
+    )
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert result.stdout.count("Overview") == 2
+    assert "Metadata · ./alias.parquet" in result.stdout
+    assert small_parquet.name not in result.stdout
+
+
+@pytest.mark.parametrize("options", [[], ["--full"]])
+def test_metadata_keeps_successes_in_order_across_a_failure(
+    small_parquet: Path, empty_parquet: Path, options: list[str]
+) -> None:
+    first = f"./{small_parquet.name}"
+    result = runner.invoke(
+        app,
+        [
+            "metadata",
+            *options,
+            first,
+            "missing.parquet",
+            small_parquet.name,
+            empty_parquet.name,
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "missing.parquet" not in result.stdout
+    assert "missing.parquet" in result.stderr
     assert "cannot read" in result.stderr
+    assert "Overview" not in result.stderr
+    titles = [
+        line for line in result.stdout.splitlines() if line.startswith("Metadata ·")
+    ]
+    assert titles == [f"Metadata · {first}", f"Metadata · {empty_parquet.name}"]
+    first_report, second_report = result.stdout.split(titles[1])
+    assert "Rows 5" in " ".join(first_report.split())
+    assert "Rows 0" in " ".join(second_report.split())
 
 
 @pytest.mark.parametrize(
