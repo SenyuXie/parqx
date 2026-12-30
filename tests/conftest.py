@@ -41,3 +41,14 @@ def small_parquet(tmp_path: Path) -> Path:
     )
     pq.write_table(table, path)
     return path
+
+
+@pytest.fixture
+def grouped_parquet(tmp_path: Path) -> Path:
+    """Six row groups with mixed compression and a shorter last group."""
+    path = tmp_path / "groups.parquet"
+    table = pa.table({"n": range(100), "name": [f"row-{i}" for i in range(100)]})
+    pq.write_table(
+        table, path, row_group_size=17, compression={"n": "snappy", "name": "gzip"}
+    )
+    return path
