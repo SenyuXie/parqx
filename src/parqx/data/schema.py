@@ -14,6 +14,7 @@ class SchemaNode:
     physical_type: str | None
     logical_type: str | None
     repetition: str
+    wide_decimal_scale: int | None = None
 
 
 def _annotation(
@@ -70,7 +71,9 @@ def read_schema(
                 groups.append((parent, remaining - 1))
         path = (*parent, name)
         annotation = _annotation(logical, legacy, prec, scale)
-        nodes.append(SchemaNode(path, physical, annotation, repetition))
+        # DuckDB converts decimals above precision 38 to floating point.
+        wide_scale = scale if prec is not None and prec > 38 else None
+        nodes.append(SchemaNode(path, physical, annotation, repetition, wide_scale))
         if children:
             groups.append((path, children))
     return tuple(nodes)

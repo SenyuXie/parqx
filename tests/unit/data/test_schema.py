@@ -41,7 +41,13 @@ def test_precision_and_signedness_survive_type_conversion(tmp_path: Path) -> Non
     )
     pq.write_table(table, path)
     assert schema_of(path) == (
-        SchemaNode(("A",), "FIXED_LEN_BYTE_ARRAY", "DECIMAL(50, 2)", "OPTIONAL"),
+        SchemaNode(
+            ("A",),
+            "FIXED_LEN_BYTE_ARRAY",
+            "DECIMAL(50, 2)",
+            "OPTIONAL",
+            wide_decimal_scale=2,
+        ),
         SchemaNode(("a",), "INT64", "UINT_64", "OPTIONAL"),
     )
 

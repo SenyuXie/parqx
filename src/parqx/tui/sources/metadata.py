@@ -49,7 +49,7 @@ def _entry_details(entry: KeyValue) -> str:
 
 
 def _column_details(column: ColumnChunk) -> str:
-    path, minimum, maximum, nulls = column_row(column)
+    path, minimum, maximum, nulls = column_row(column, preview=False)
     logical = escape_controls(column.logical_type or "—")
     return (
         f"Path\n{path}\n\nPhysical    {column.physical_type}\nLogical     {logical}\n"

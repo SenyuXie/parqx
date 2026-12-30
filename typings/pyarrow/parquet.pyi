@@ -7,20 +7,9 @@ from typing import Any, BinaryIO, Self
 
 from . import DataType, NativeFile, RecordBatch, Schema, Table
 
-class Statistics:
-    @property
-    def min(self) -> object: ...
-    @property
-    def max(self) -> object: ...
-
-class ColumnChunkMetaData:
-    @property
-    def statistics(self) -> Statistics | None: ...
-
 class RowGroupMetaData:
     @property
     def num_rows(self) -> int: ...
-    def column(self, i: int) -> ColumnChunkMetaData: ...
 
 class FileMetaData:
     @property
@@ -28,10 +17,6 @@ class FileMetaData:
     @property
     def num_row_groups(self) -> int: ...
     def row_group(self, i: int) -> RowGroupMetaData: ...
-
-def read_metadata(
-    where: str | PathLike[str] | NativeFile | BinaryIO,
-) -> FileMetaData: ...
 
 class ParquetFile:
     def __init__(

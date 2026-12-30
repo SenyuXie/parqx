@@ -73,13 +73,15 @@ def group_row(group: RowGroup) -> tuple[str, ...]:
     )
 
 
-def column_row(column: ColumnChunk) -> tuple[str, str, str, str]:
-    """Keep each recorded statistic independent, including a known zero."""
+def column_row(
+    column: ColumnChunk, *, preview: bool = True
+) -> tuple[str, str, str, str]:
+    """Keep bounds on one line in previews and preserve line breaks in full."""
     stats = column.statistics
     return (
         " → ".join(escape_controls(name) for name in column.path),
-        escape_controls(_entry_text(stats.min, preview=False)),
-        escape_controls(_entry_text(stats.max, preview=False)),
+        _entry_text(stats.min, preview=preview),
+        _entry_text(stats.max, preview=preview),
         "—" if stats.null_count is None else f"{stats.null_count:,}",
     )
 
@@ -187,7 +189,7 @@ def print_report(
                     f"Column Statistics · Row Group {group.id}",
                     (*COLUMN_HEADINGS, "Codec"),
                     (
-                        (*column_row(column), column.compression)
+                        (*column_row(column, preview=False), column.compression)
                         for column in group.columns
                     ),
                     numeric=(3,),

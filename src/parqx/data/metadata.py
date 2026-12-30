@@ -50,7 +50,7 @@ def read_metadata(path: Path, *, memory_limit: str, threads: int) -> ParquetMeta
             raise ValueError("The Parquet file has no metadata")
         file_name, num_rows, num_row_groups, created_by = row
         schema = read_schema(connection, literal_path)
-        row_groups = read_row_groups(connection, path, schema)
+        row_groups = read_row_groups(connection, literal_path, schema)
         entries = read_key_values(connection, literal_path)
     if not samestat(stat, Path(file_name).stat()):
         raise ValueError("DuckDB returned metadata for a different file")

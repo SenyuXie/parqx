@@ -88,6 +88,18 @@ def test_full_report_shows_only_recorded_statistics(statistics_parquet: Path) ->
     assert "amount 12.00 12.00 0" in section
 
 
+def test_full_report_preserves_line_breaks_in_column_bounds() -> None:
+    path = Path("multiline.parquet")
+    pq.write_table(pa.table({"note": ["a\n[bold]b", "z\r\nx\x1b[31m"]}), path)
+    result = runner.invoke(app, ["metadata", "--full", str(path)])
+    assert result.exit_code == 0, result.output
+    section = result.stdout.partition("Column Statistics")[2]
+    lines = [line.split() for line in section.splitlines()]
+    row = next(i for i, cells in enumerate(lines) if cells[:1] == ["note"])
+    assert lines[row][1:3] == ["a", "z"]
+    assert lines[row + 1] == ["[bold]b", r"x\x1b[31m"]
+
+
 def test_metadata_previews_ordered_entries_on_one_line(entries_parquet: Path) -> None:
     result = runner.invoke(app, ["metadata", entries_parquet.name])
     assert result.exit_code == 0, result.output

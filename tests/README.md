@@ -91,8 +91,9 @@ original path segments from child counts in file order. `data.row_groups`
 matches chunks to schema leaves by ordinal and reads their recorded bounds,
 null counts and codecs. Check group isolation, missing statistics, decimal
 scale and fractional times here. DuckDB supplies the Iris bounds, including
-`variety`. For Decimal precision above 38 the reader checks the Arrow footer
-to avoid rounded bounds. `data.key_value` preserves
+`variety`. For Decimal precision above 38 and timestamps reported as
+infinite, the reader recovers each bound independently from the compact
+Parquet footer to avoid rounding or losing finite values. `data.key_value` preserves
 ordered, repeated entries. DuckDB reports both absent and empty values as
 empty bytes, so the reader checks field presence in the compact Parquet
 footer when necessary. Verify footer values and
