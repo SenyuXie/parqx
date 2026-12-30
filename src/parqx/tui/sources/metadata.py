@@ -6,12 +6,12 @@ from typing import ClassVar
 
 import pyarrow as pa
 from rich.text import Text
-from textual import work
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import ContentSwitcher, Static
+from textual.widgets import ContentSwitcher, Input, Static
 
 from parqx.data.key_value import KeyValue
 from parqx.data.parquet import ParquetSource
@@ -71,7 +71,10 @@ class MetadataDialog(ModalScreen[None]):
     """Keep the underlying table and its value browser mounted and untouched."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("escape", "dismiss", "Close", show=False, priority=True),
+        Binding("escape", "escape", show=False, priority=True),
+        Binding("slash", "filter", show=False),
+        Binding("up", "filter_move(-1)", show=False),
+        Binding("down", "filter_move(1)", show=False),
         Binding("left", "section(-1)", show=False, priority=True),
         Binding("right", "section(1)", show=False, priority=True),
         Binding("enter", "details", show=False),
@@ -118,6 +121,7 @@ class MetadataDialog(ModalScreen[None]):
             (35, 22, 25, 18),
             schema_row,
             format_details=_field_details,
+            search_path=lambda field: field.path,
         )
         self._groups = MetadataList[RowGroup](
             "row-groups", GROUP_HEADINGS, (10, 19, 49, 22), group_row
@@ -131,6 +135,7 @@ class MetadataDialog(ModalScreen[None]):
             (38, 22, 22, 18),
             column_row,
             format_details=_column_details,
+            search_path=lambda column: (column.path[-1],),
         )
         self._entries = MetadataList[KeyValue](
             "key-value",
@@ -138,6 +143,11 @@ class MetadataDialog(ModalScreen[None]):
             (1, 2),
             entry_row,
             format_details=_entry_details,
+            search_path=lambda entry: (
+                entry.key
+                if isinstance(entry.key, str)
+                else f"binary 0x{entry.key.hex()}",
+            ),
             empty_message=NO_ENTRIES,
         )
         self._sections = (
@@ -148,6 +158,10 @@ class MetadataDialog(ModalScreen[None]):
         )
         self._index = 0
         self._tabs = Static(id="sections")
+        self._search = Input(
+            placeholder="Filter fields", compact=True, select_on_focus=False
+        )
+        self._search.display = False
         self._hints = Static("Esc Close", id="hints")
         self._reader = MetadataDetails(classes="metadata-details")
         self._reader.id = "reader"
@@ -169,6 +183,7 @@ class MetadataDialog(ModalScreen[None]):
             )
             yield self._tabs
             yield self._group_summary
+            yield self._search
             yield self._switcher
             yield self._hints
 
@@ -210,16 +225,69 @@ class MetadataDialog(ModalScreen[None]):
             else section
         )
         self._group_summary.display = view is self._columns
-        hints = "← → Sections   ↑ ↓ Move"
-        if isinstance(view, MetadataList) and view.selected is not None:
-            hints += "   Enter Columns" if view is self._groups else "   Enter Details"
-        if view is self._columns:
-            hints += "   Backspace Back"
-        self._hints.update(hints + "    Esc Close")
         self._reader.clear()
         self._switcher.current = view.id
+        if isinstance(view, MetadataList) and view.filtering:
+            self._show_filter(view.filter_text)
+            return
+        self._search.display = False
+        hints = "← → Sections  ↑ ↓ Move"
+        if isinstance(view, MetadataList) and view.searchable:
+            hints += "  / Filter"
+        if isinstance(view, MetadataList) and view.selected is not None:
+            hints += "  Enter Columns" if view is self._groups else "  Enter Details"
+        if view is self._columns:
+            hints += "  ⌫ Back"
+        self._hints.update(hints + "  Esc Close")
         view.focus(scroll_visible=False)
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Leave horizontal arrows and editing keys with the focused input."""
+        if self._search.has_focus and action in {"section", "back", "filter"}:
+            return False
+        return super().check_action(action, parameters)
+
+    def action_filter(self) -> None:
+        """Start live filtering in a searchable list."""
+        view = self._switcher.visible_content
+        if isinstance(view, MetadataList) and view.searchable:
+            view.start_filter()
+            self._show_filter(view.filter_text)
+
+    def _show_filter(self, text: str) -> None:
+        self._search.placeholder = (
+            "Filter keys"
+            if self._switcher.visible_content is self._entries
+            else "Filter fields"
+        )
+        with self._search.prevent(Input.Changed):
+            self._search.value = text
+        self._search.display = True
+        self._search.focus(scroll_visible=False)
+        self._hints.update("↑ ↓ Select    Enter Details    Esc Clear filter")
+
+    @on(Input.Changed)
+    def _filter_changed(self, event: Input.Changed) -> None:
+        view = self._switcher.visible_content
+        if isinstance(view, MetadataList):
+            view.filter_rows(event.value)
+
+    def action_filter_move(self, delta: int) -> None:
+        """Navigate matches without leaving the filter."""
+        view = self._switcher.visible_content
+        if isinstance(view, MetadataList) and self._search.has_focus:
+            view.action_move(delta)
+
+    def action_escape(self) -> None:
+        """Clear a focused filter or close Metadata from any depth."""
+        view = self._switcher.visible_content
+        if self._search.has_focus and isinstance(view, MetadataList):
+            view.clear_filter()
+            self.action_section(0)
+        else:
+            self.dismiss()
+
+    @on(Input.Submitted)
     def action_details(self) -> None:
         """Format only the item the user has opened."""
         view = self._switcher.visible_content
@@ -234,6 +302,7 @@ class MetadataDialog(ModalScreen[None]):
             return
         if not isinstance(view, MetadataList) or (text := view.details()) is None:
             return
+        self._search.display = False
         self._switcher.current = self._reader.id
         width = (
             self._switcher.content_size.width

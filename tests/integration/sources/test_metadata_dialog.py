@@ -295,6 +295,111 @@ async def test_long_schema_paths_wrap_and_preserve_the_highlight(
         assert "field_0" in visible_text(reader)
 
 
+async def test_schema_filter_keeps_ancestors_and_restores_the_original_field(
+    empty_parquet: Path,
+) -> None:
+    app = Parqx([empty_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for(lambda: isinstance(app.focused, ArrowTable), pilot)
+        schema = await open_section(pilot, "#schema", "right")
+        await pilot.press("end", "/", "A", "x", "z")
+        search = app.screen.query_one(Input)
+        assert search.has_focus
+        assert "No matches." in visible_text(schema)
+        await pilot.press("enter")
+        assert search.has_focus
+        await pilot.press("left", "backspace", "right", "backspace")
+        assert search.value == "A"
+        assert [schema.render_line(i).text.split()[0] for i in range(1, 4)] == [
+            "profile",
+            "name",
+            "active",
+        ]
+        await pilot.press("down", "enter")
+        reader = app.screen.query_one(ScalarReader)
+        assert "profile → active" in visible_text(reader)
+        await pilot.press("backspace")
+        assert search.has_focus
+        assert search.value == "A"
+        await pilot.press("up", "enter")
+        assert "profile → name" in visible_text(reader)
+        await pilot.press("backspace", "escape")
+        assert schema.has_focus
+        assert not search.display
+        await pilot.press("enter")
+        assert "note" in visible_text(reader)
+        await pilot.press("escape")
+        assert not app.screen.is_modal
+
+
+async def test_keyboard_filter_journey_at_80_columns(tmp_path: Path) -> None:
+    path = tmp_path / "wide.parquet"
+    pq.write_table(
+        pa.table(
+            {f"field_{i}": [i] for i in range(60)},
+            metadata=[
+                ("tag", "first"),
+                ("tag", "second"),
+                ("notes", "tag" + "界" * 1200 + "\nEND OF NOTES"),
+            ],
+        ),
+        path,
+    )
+    app = Parqx([path])
+    async with app.run_test(size=(80, 24)) as pilot:
+        table = await wait_for_source_table(app, pilot)
+        await pilot.press("m")
+        overview = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "Columns 60" in visible_text(overview), pilot)
+        search = app.screen.query_one(Input)
+        await pilot.press("/")
+        assert not search.display
+        await pilot.press("right", "end", "up")
+        schema = app.screen.query_one("#schema", ScrollView)
+        offset = schema.scroll_offset
+        assert offset.y > 0
+        await pilot.press("/", "3", "0", "enter")
+        reader = app.screen.query_one(ScalarReader)
+        assert "field_30" in visible_text(reader)
+        await pilot.press("backspace", "escape")
+        assert schema.has_focus
+        assert schema.scroll_offset == offset
+        await pilot.press("enter")
+        assert "field_58" in visible_text(reader)
+        await pilot.press("backspace", "right", "/")
+        assert not search.display
+        await pilot.press("enter", "end", "up")
+        columns = app.screen.query_one("#column-statistics", ScrollView)
+        prior = columns.scroll_offset
+        assert prior.y > 0
+        await pilot.press("/", "D", "_", "2", "down", "enter")
+        assert "field_20" in visible_text(reader)
+        assert "Min 20" in visible_text(reader)
+        await pilot.press("backspace")
+        assert search.has_focus
+        assert search.value == "D_2"
+        await pilot.press("escape")
+        assert columns.scroll_offset == prior
+        await pilot.press("backspace", "right", "/", "T", "a", "g")
+        entries = app.screen.query_one("#key-value", ScrollView)
+        assert entries.render_line(1).text.split() == ["tag", "first"]
+        assert entries.render_line(2).text.split() == ["tag", "second"]
+        assert not entries.render_line(3).text.strip()
+        await pilot.press("escape", "/", "n", "o", "t", "enter")
+        await read_to_end(pilot, reader, "END OF NOTES")
+        await pilot.press("escape")
+        assert table.has_focus
+        await pilot.press("m")
+        assert not app.screen.query_one(Input).display
+        assert app.screen.query_one("#summary").display
+        reopened = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "Columns 60" in visible_text(reopened), pilot)
+        await pilot.press("right", "/")
+        assert app.screen.query_one(Input).value == ""
+        await pilot.press("escape", "escape")
+        assert table.has_focus
+
+
 async def test_row_group_shows_compressed_bytes_and_codec(iris_parquet: Path) -> None:
     app = Parqx([iris_parquet])
     async with app.run_test(size=(80, 24)) as pilot:

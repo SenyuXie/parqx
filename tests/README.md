@@ -104,7 +104,10 @@ source. Browsing and inspection have separate pools, each bounded by
 blocking uncached rows or changing the next dialog. Metadata lists render
 visible rows only. Opening an item uses the same incremental `ScalarReader`
 as the value sidebar. Verify navigation while indexing is paused and check
-that returning to a list restores its position. Distribution checks run both
+that returning to a list restores its position. Cover live filtering at
+80 × 24 with the input focused. Verify that ancestor rows remain visible
+and the original scroll position returns after clearing a filter.
+Distribution checks run both
 CLI entry points.
 `data.parquet` reads file metadata and browsing windows through DuckDB;
 each request owns a short-lived connection. Paths are passed directly to DuckDB;

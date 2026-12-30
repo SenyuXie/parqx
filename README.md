@@ -57,6 +57,13 @@ An ellipsis marks a shortened preview. Empty text appears as `""`, a missing
 value as `—`, and binary keys or values as `binary 0x` followed by hex digits.
 The `text` prefix distinguishes literal strings that resemble these markers.
 
+Press `/` in Schema or Column Statistics to filter by field name, or in
+Key-Value to filter by key. Matching ignores case. Schema keeps the parents of
+matching fields visible. Use `↑` and `↓` to select a match and `Enter` to
+open it. `Backspace` in a detail returns to the matches. In the filter,
+`←`, `→` and `Backspace` edit the text, and `Esc` restores the original list
+and position. Press `Esc` again to close Metadata.
+
 You can close Metadata while it loads. If a read fails, press `Esc` and then
 `m` to try again. If the file has changed, close its tab and reopen it from
 Sources to inspect the new version.
