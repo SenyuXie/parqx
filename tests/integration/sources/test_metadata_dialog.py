@@ -235,6 +235,35 @@ async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:
         assert await open_iris_overview(pilot) == report
 
 
+async def test_long_duplicate_names_keep_the_sql_suffix_and_close_hint(
+    tmp_path: Path, small_parquet: Path
+) -> None:
+    name = "report-" + "x" * 180 + "-sales.parquet"
+    paths = [tmp_path / folder / name for folder in ("one", "two")]
+    for path in paths:
+        path.parent.mkdir()
+        path.write_bytes(small_parquet.read_bytes())
+    app = Parqx(paths)
+    async with app.run_test(size=(80, 24)) as pilot:
+        tabs = app.query_one(TabbedContent)
+        await wait_for(lambda: len(tabs.query(ArrowTable)) == 2, pilot)
+        for source_id, suffix in (("source-1", 'sales")'), ("source-2", 'sales_2")')):
+            tabs.active = source_id
+            await wait_for(
+                lambda: tabs.active_pane is not None and tabs.active_pane.display, pilot
+            )
+            tabs.get_pane(source_id).query_one(ArrowTable).focus()
+            await pilot.press("m")
+            dialog = app.screen.query_one("#metadata-dialog", Vertical)
+            title = visible_text(dialog.query_one("#metadata-title", Static))
+            assert title.startswith("Metadata · report-")
+            assert title.endswith(suffix)
+            hints = dialog.query_one("#hints", Static)
+            assert dialog.content_region.contains_region(hints.region)
+            assert "Esc Close" in visible_text(hints)
+            await pilot.press("escape")
+
+
 async def test_empty_source_needs_no_rows_or_selection(empty_parquet: Path) -> None:
     app = Parqx([empty_parquet])
     async with app.run_test() as pilot:
@@ -543,6 +572,87 @@ async def test_key_values_open_complete_literal_text_and_restore_position(
         await pilot.press("enter")
         assert reader.scroll_y == 0
         assert "notes" in visible_text(reader)
+
+
+@asynccontextmanager
+async def pending_detail(
+    pilot: Pilot[Any], *, failure: Exception | None = None
+) -> AsyncGenerator[None, None]:
+    """Hold Arrow conversion of the selected item before indexing starts."""
+    started, release, finished = Event(), Event(), Event()
+    scalar = pa.scalar
+
+    def delayed_scalar(value: str) -> pa.Scalar:
+        started.set()
+        try:
+            assert release.wait(timeout=15)
+            if failure is not None:
+                raise failure
+            return scalar(value)
+        finally:
+            finished.set()
+
+    try:
+        with patch.object(pa, "scalar", delayed_scalar):
+            await pilot.press("enter")
+            await wait_for(started.is_set, pilot)
+        yield
+        assert not finished.is_set()
+    finally:
+        release.set()
+    await wait_for(finished.is_set, pilot)
+    await pilot.pause()
+
+
+async def test_detail_error_can_be_retried(entries_parquet: Path) -> None:
+    app = Parqx([entries_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        entries = await open_section(pilot, "#key-value", "left")
+        async with pending_detail(pilot, failure=ValueError("invalid value")):
+            status = app.screen.query_one("#detail-status", Static)
+            assert status.display
+            assert "Loading" in visible_text(status)
+        await wait_for(lambda: "invalid value" in visible_text(status), pilot)
+        await pilot.press("backspace")
+        assert entries.has_focus
+        await pilot.press("enter")
+        reader = app.screen.query_one(ScalarReader)
+        await wait_for(lambda: "first" in visible_text(reader), pilot)
+
+
+@pytest.mark.parametrize("return_keys", [("backspace",), ("right", "left")])
+async def test_slow_details_cannot_replace_another_entry(
+    entries_parquet: Path, return_keys: tuple[str, ...]
+) -> None:
+    app = Parqx([entries_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        entries = await open_section(pilot, "#key-value", "left")
+        await pilot.press("end", "up")
+        async with pending_detail(pilot):
+            await pilot.press(*return_keys)
+            assert entries.has_focus
+            await pilot.press("home", "enter")
+            reader = app.screen.query_one(ScalarReader)
+            await wait_for(lambda: "first" in visible_text(reader), pilot)
+        assert reader.has_focus
+        assert "first" in visible_text(reader)
+
+
+async def test_dismissed_detail_error_leaves_the_table_usable(
+    entries_parquet: Path,
+) -> None:
+    app = Parqx([entries_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        table = await wait_for_source_table(app, pilot)
+        await open_section(pilot, "#key-value", "left")
+        await pilot.press("/", "n", "o", "t")
+        async with pending_detail(pilot, failure=ValueError("late error")):
+            await pilot.press("escape")
+            assert table.has_focus
+        assert table.has_focus
+        assert not app.screen.is_modal
 
 
 async def test_partial_detail_index_can_be_dismissed(

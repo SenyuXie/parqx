@@ -1,10 +1,12 @@
 """Read-only Parquet metadata for a ready source tab."""
 
 import asyncio
+from collections.abc import Callable
 from concurrent.futures import Executor
 from typing import ClassVar
 
 import pyarrow as pa
+from rich.cells import cell_len, split_text
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
@@ -12,6 +14,7 @@ from textual.binding import Binding, BindingType
 from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import ContentSwitcher, Input, Static
+from textual.worker import Worker
 
 from parqx.data.key_value import KeyValue
 from parqx.data.parquet import ParquetSource
@@ -58,6 +61,25 @@ def _column_details(column: ColumnChunk) -> str:
     )
 
 
+class _MetadataTitle(Static):
+    """Keep the SQL name's disambiguating suffix visible on narrow screens."""
+
+    def __init__(self, source_title: str) -> None:
+        super().__init__(id="metadata-title")
+        self._title = f"Metadata · {escape_controls(source_title)}"
+        self.tooltip = Text(self._title)
+
+    def render(self) -> Text:
+        width = self.size.width
+        length = cell_len(self._title)
+        if not width or length <= width:
+            return Text(self._title)
+        tail = width // 2
+        prefix, _ = split_text(self._title, width - tail - 1)
+        _, suffix = split_text(self._title, length - tail)
+        return Text(f"{prefix}…{suffix}")
+
+
 class MetadataDetails(ScalarReader):
     """Index detail lines in cancellable batches using the value reader."""
 
@@ -96,7 +118,7 @@ class MetadataDialog(ModalScreen[None]):
         #metadata-title {
             color: $accent;
             text-style: bold;
-            max-height: 4;
+            height: 1;
         }
         #sections { margin: 1 0; }
         #group-summary { color: $accent; }
@@ -110,7 +132,7 @@ class MetadataDialog(ModalScreen[None]):
     ) -> None:
         """Capture the initiating source and its worker pool."""
         super().__init__()
-        self._source_title = source_title
+        self._title = _MetadataTitle(source_title)
         self._source = source
         self._executor = executor
         self._body = Static("Loading metadata…", id="overview", markup=False)
@@ -163,11 +185,14 @@ class MetadataDialog(ModalScreen[None]):
         )
         self._search.display = False
         self._hints = Static("Esc Close", id="hints")
+        self._detail_status = Static(id="detail-status", markup=False)
+        self._detail_worker: Worker[None] | None = None
         self._reader = MetadataDetails(classes="metadata-details")
         self._reader.id = "reader"
         self._switcher = ContentSwitcher(
             *(view for _, view in self._sections),
             self._columns,
+            self._detail_status,
             self._reader,
             initial="summary",
         )
@@ -176,11 +201,7 @@ class MetadataDialog(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         """Keep the file name and navigation outside the scrolling body."""
         with Vertical(id="metadata-dialog"):
-            yield Static(
-                f"Metadata · {escape_controls(self._source_title)}",
-                id="metadata-title",
-                markup=False,
-            )
+            yield self._title
             yield self._tabs
             yield self._group_summary
             yield self._search
@@ -225,7 +246,7 @@ class MetadataDialog(ModalScreen[None]):
             else section
         )
         self._group_summary.display = view is self._columns
-        self._reader.clear()
+        self._clear_details()
         self._switcher.current = view.id
         if isinstance(view, MetadataList) and view.filtering:
             self._show_filter(view.filter_text)
@@ -285,7 +306,15 @@ class MetadataDialog(ModalScreen[None]):
             view.clear_filter()
             self.action_section(0)
         else:
+            self._clear_details()
             self.dismiss()
+
+    def _clear_details(self) -> None:
+        # Cancelling the waiter discards even a result already in flight.
+        if self._detail_worker is not None:
+            self._detail_worker.cancel()
+            self._detail_worker = None
+        self._reader.clear()
 
     @on(Input.Submitted)
     def action_details(self) -> None:
@@ -300,21 +329,40 @@ class MetadataDialog(ModalScreen[None]):
             self._columns.load(group.columns)
             self.action_section(0)
             return
-        if not isinstance(view, MetadataList) or (text := view.details()) is None:
+        if (
+            not isinstance(view, MetadataList)
+            or (format_item := view.detail_formatter()) is None
+        ):
             return
         self._search.display = False
+        self.set_focus(None)
+        self._detail_status.update("Loading details…")
+        self._switcher.current = self._detail_status.id
+        self._hints.update("← → Sections    Backspace Back    Esc Close")
+        self._detail_worker = self._load_details(format_item)
+
+    @work(description="Format metadata details")
+    async def _load_details(self, format_item: Callable[[], str]) -> None:
+        try:
+            value = await asyncio.get_running_loop().run_in_executor(
+                self._executor, lambda: pa.scalar(format_item())
+            )
+        except Exception as exc:
+            reason = str(exc) or type(exc).__name__
+            self._detail_status.update(f"Read error: {escape_controls(reason)}")
+            return
         self._switcher.current = self._reader.id
         width = (
             self._switcher.content_size.width
             - self._reader.styles.scrollbar_size_vertical
         )
-        self._reader.show(pa.scalar(text), width=max(1, width))
+        self._reader.show(value, width=max(1, width))
         self._reader.focus(scroll_visible=False)
         self._hints.update("← → Sections    ↑ ↓ Scroll    Backspace Back    Esc Close")
 
     def action_back(self) -> None:
         """Restore the parent list at its retained position."""
-        if self._switcher.visible_content is self._reader:
+        if self._switcher.visible_content in (self._reader, self._detail_status):
             self.action_section(0)
         elif self._switcher.visible_content is self._columns:
             self._group = None

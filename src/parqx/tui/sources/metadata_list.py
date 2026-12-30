@@ -1,6 +1,7 @@
 """A keyboard-navigable metadata section with one line per stored item."""
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import ClassVar
 
 from rich.segment import Segment
@@ -140,10 +141,10 @@ class MetadataList[Item](ScrollView):
         """Return the highlighted item in this section."""
         return self._items[self._highlight] if self._matches else None
 
-    def details(self) -> str | None:
-        """Format just the highlighted item on demand."""
+    def detail_formatter(self) -> Callable[[], str] | None:
+        """Capture the highlighted item so formatting never reads live UI state."""
         if self._format_details is not None and (item := self.selected) is not None:
-            return self._format_details(item)
+            return partial(self._format_details, item)
         return None
 
     def action_move(self, delta: int) -> None:
