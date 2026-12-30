@@ -89,7 +89,7 @@ def report(
     full: Annotated[
         bool,
         typer.Option(
-            "--full", help="Wrap complete key-value entries instead of previews."
+            "--full", help="Include column statistics and complete key-value entries."
         ),
     ] = False,
     config: ConfigOption = None,

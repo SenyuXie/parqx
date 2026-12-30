@@ -45,8 +45,11 @@ same position in the list.
 
 **Row Groups** lists each zero-based group number, row count, compressed size
 and compression codec. The size includes all compressed column chunks in the
-group. `Mixed` means the chunks use different codecs. Press `Enter` to read
-the complete summary in a narrow window.
+group. `Mixed` means the chunks use different codecs. Press `Enter` for
+**Column Statistics** in the selected group. Each leaf column shows the
+recorded bounds and null count. A dash (`—`) marks a missing statistic and
+`0` means the writer recorded zero. Press `Enter` again for the complete path,
+types and codec. `Backspace` returns one level and `Esc` closes Metadata.
 
 **Key-Value** previews file metadata in its original order, including duplicate
 keys and entries added by the writer. Press `Enter` to read a complete entry.
@@ -67,8 +70,9 @@ parqx metadata --full users.parquet
 ```
 
 The report reads the Parquet footer without scanning rows. It uses table output
-by default (`-o table` or `--output table`). Use `--full` to wrap complete
-key-value entries across lines. Pass `--config`, `--memory-limit` or `--threads` after
+by default (`-o table` or `--output table`). Use `--full` for column statistics
+in each row group and complete key-value entries. Pass `--config`,
+`--memory-limit` or `--threads` after
 `metadata` to override the session settings.
 
 Each distinct file gets one report, in input order, titled with the first path

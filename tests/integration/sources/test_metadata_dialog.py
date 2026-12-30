@@ -28,6 +28,7 @@ from parqx.tui.values.document import ScalarDocument
 from parqx.tui.values.reader import ScalarReader
 from tests.helpers import (
     assert_iris_overview,
+    assert_iris_statistics,
     open_query,
     pause_indexing,
     press_run_button,
@@ -303,12 +304,29 @@ async def test_row_group_shows_compressed_bytes_and_codec(iris_parquet: Path) ->
             " ".join(groups.render_line(1).text.split())
             == "0 150 1.84 KiB (1,885 B) SNAPPY"
         )
-        await pilot.resize_terminal(36, 24)
         await pilot.press("enter")
+        columns = app.screen.query_one("#column-statistics", ScrollView)
+        assert columns.has_focus
+        assert_iris_statistics(visible_text(columns))
+        await pilot.press("end", "enter")
         reader = app.screen.query_one(ScalarReader)
         assert reader.has_focus
-        assert "1,885 B" in visible_text(reader)
-        assert "SNAPPY" in visible_text(reader)
+        report = visible_text(reader)
+        assert "variety" in report
+        assert "BYTE_ARRAY" in report
+        assert "UTF8" in report
+        assert "SNAPPY" in report
+        assert "Setosa" in report
+        assert "Virginica" in report
+        assert "Null Count 0" in report
+        await pilot.press("backspace")
+        assert columns.has_focus
+        await pilot.resize_terminal(36, 24)
+        summary = app.screen.query_one("#group-summary", Static)
+        assert "1,885 B" in visible_text(summary)
+        assert "SNAPPY" in visible_text(summary)
+        await pilot.press("backspace")
+        assert groups.has_focus
 
 
 async def test_row_group_section_retains_selection_and_scroll(
@@ -330,6 +348,38 @@ async def test_row_group_section_retains_selection_and_scroll(
         assert last.text.split()[:2] == ["5", "15"]
         assert "Mixed" in last.text
         assert next(iter(last)).style == next(iter(first)).style
+        await pilot.press("enter")
+        columns = app.screen.query_one("#column-statistics", ScrollView)
+        assert "Group 5" in visible_text(app.screen.query_one("#group-summary", Static))
+        assert columns.render_line(1).text.split() == ["n", "85", "99", "0"]
+        await pilot.press("end", "enter")
+        reader = app.screen.query_one(ScalarReader)
+        await pilot.press("end")
+        assert "row-85" in visible_text(reader)
+        assert "row-99" in visible_text(reader)
+        await pilot.press("up")
+        assert "GZIP" in visible_text(reader)
+        await pilot.press("backspace", "backspace")
+        assert groups.has_focus
+        assert groups.scroll_offset == offset
+        await pilot.press("enter", "enter", "escape")
+        assert not app.screen.is_modal
+
+
+async def test_column_statistics_preserve_missing_values_and_known_zero(
+    statistics_parquet: Path,
+) -> None:
+    app = Parqx([statistics_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        await wait_for_source_table(app, pilot)
+        columns = await open_section(
+            pilot, "#column-statistics", "right", "right", "enter"
+        )
+        assert columns.render_line(1).text.split() == ["unbounded", "—", "—", "0"]
+        assert columns.render_line(2).text.split() == ["omitted", "—", "—", "—"]
+        await pilot.press("down", "down", "down", "enter")
+        details = app.screen.query_one(ScalarReader)
+        assert "03:25:45.123456789" in visible_text(details)
 
 
 async def test_file_without_key_values_shows_an_empty_section(

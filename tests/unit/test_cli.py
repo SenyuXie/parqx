@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from parqx.catalog import SourceCatalog, SourceIssue
 from parqx.cli import app
 from parqx.config import ParqxConfig
-from tests.helpers import assert_iris_overview
+from tests.helpers import assert_iris_overview, assert_iris_statistics
 
 runner = CliRunner()
 
@@ -71,6 +71,21 @@ def test_metadata_prints_the_stored_overview_without_starting_the_app(
     assert "Row Groups" in report
     assert "0 150 1.84 KiB (1,885 B) SNAPPY" in report
     assert "No key-value metadata." in report
+    if "--full" in options:
+        assert "Column Statistics" in report
+        assert_iris_statistics(report)
+    else:
+        assert "Column Statistics" not in report
+        assert "Virginica" not in report
+
+
+def test_full_report_shows_only_recorded_statistics(statistics_parquet: Path) -> None:
+    result = runner.invoke(app, ["metadata", "--full", statistics_parquet.name])
+    assert result.exit_code == 0, result.output
+    section = " ".join(result.stdout.partition("Column Statistics")[2].split())
+    assert "unbounded — — 0" in section
+    assert "omitted — — —" in section
+    assert "amount 12.00 12.00 0" in section
 
 
 def test_metadata_previews_ordered_entries_on_one_line(entries_parquet: Path) -> None:
@@ -143,6 +158,11 @@ def test_metadata_reports_all_mixed_groups(
     assert [row[:2] for row in groups] == [
         [str(i), count] for i, count in enumerate(["17"] * 5 + ["15"])
     ]
+    if "--full" in options:
+        last = result.stdout.partition("Column Statistics · Row Group 5")[2]
+        report = " ".join(last.split())
+        assert "n 85 99 0 SNAPPY" in report
+        assert "name row-85 row-99 0 GZIP" in report
 
 
 @pytest.mark.parametrize("args", [["metadata"], ["metadata", "-o", "csv", "file"]])

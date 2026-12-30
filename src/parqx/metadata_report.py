@@ -12,7 +12,7 @@ from rich.text import Text
 
 from parqx.data.key_value import KeyValue
 from parqx.data.metadata import ParquetMetadata
-from parqx.data.row_groups import RowGroup
+from parqx.data.row_groups import ColumnChunk, RowGroup
 from parqx.data.schema import SchemaNode
 from parqx.tui.cell_formatter import escape_controls
 
@@ -47,6 +47,7 @@ def overview_table(overview: ParquetMetadata) -> Table:
 
 SCHEMA_HEADINGS = ("Field", "Physical", "Logical", "Repetition")
 GROUP_HEADINGS = ("Group", "Rows", "Compressed size", "Compression")
+COLUMN_HEADINGS = ("Field path", "Min", "Max", "Null Count")
 ENTRY_HEADINGS = ("Key", "Value")
 NO_ENTRIES = "No key-value metadata."
 
@@ -69,6 +70,17 @@ def group_row(group: RowGroup) -> tuple[str, ...]:
         f"{group.num_rows:,}",
         _file_size(group.compressed_size_bytes),
         group.compression,
+    )
+
+
+def column_row(column: ColumnChunk) -> tuple[str, str, str, str]:
+    """Keep each recorded statistic independent, including a known zero."""
+    stats = column.statistics
+    return (
+        " → ".join(escape_controls(name) for name in column.path),
+        escape_controls(_entry_text(stats.min, preview=False)),
+        escape_controls(_entry_text(stats.max, preview=False)),
+        "—" if stats.null_count is None else f"{stats.null_count:,}",
     )
 
 
@@ -105,13 +117,13 @@ def _section_table(
     headings: tuple[str, ...],
     rows: Iterable[tuple[str, ...]],
     *,
-    numeric: int = 0,
+    numeric: tuple[int, ...] = (),
 ) -> Table:
     table = Table(
         title=title, title_justify="left", title_style="bold", box=None, pad_edge=False
     )
     for index, heading in enumerate(headings):
-        table.add_column(heading, justify="right" if index < numeric else "left")
+        table.add_column(heading, justify="right" if index in numeric else "left")
     for row in rows:
         table.add_row(*(Text(cell, overflow="fold") for cell in row))
     return table
@@ -161,9 +173,26 @@ def print_report(
     console.print()
     console.print(
         _section_table(
-            "Row Groups", GROUP_HEADINGS, map(group_row, metadata.row_groups), numeric=3
+            "Row Groups",
+            GROUP_HEADINGS,
+            map(group_row, metadata.row_groups),
+            numeric=(0, 1, 2),
         )
     )
+    if full:
+        for group in metadata.row_groups:
+            console.print()
+            console.print(
+                _section_table(
+                    f"Column Statistics · Row Group {group.id}",
+                    (*COLUMN_HEADINGS, "Codec"),
+                    (
+                        (*column_row(column), column.compression)
+                        for column in group.columns
+                    ),
+                    numeric=(3,),
+                )
+            )
     console.print()
     console.print("Key-Value", style="bold")
     if metadata.key_value_metadata:

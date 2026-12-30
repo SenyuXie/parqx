@@ -1,5 +1,6 @@
 """Shared test fixtures."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
@@ -78,5 +79,28 @@ def entries_parquet(tmp_path: Path) -> Path:
     footer = data[start:-8].replace(b"missing\x18\x00", b"missing", 1)
     path.write_bytes(
         data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+    )
+    return path
+
+
+@pytest.fixture
+def statistics_parquet(tmp_path: Path) -> Path:
+    """Stored precision, dotted and nested names, and two forms of missing statistics."""
+    path = tmp_path / "statistics.parquet"
+    table = pa.table(
+        {
+            "unbounded": [float("nan")],
+            "omitted": [3],
+            "amount": pa.array([Decimal("12.00")], type=pa.decimal128(9, 2)),
+            "clock": pa.array([12_345_123_456_789], type=pa.time64("ns")),
+            "instant": pa.array([12_345_123_456_789], type=pa.timestamp("ns")),
+            "sepal.length": [1],
+            "sepal": [{"length": 2}],
+        }
+    )
+    pq.write_table(
+        table,
+        path,
+        write_statistics=["unbounded", "amount", "clock", "instant", "sepal.length"],
     )
     return path

@@ -15,13 +15,15 @@ from textual.widgets import ContentSwitcher, Static
 
 from parqx.data.key_value import KeyValue
 from parqx.data.parquet import ParquetSource
-from parqx.data.row_groups import RowGroup
+from parqx.data.row_groups import ColumnChunk, RowGroup
 from parqx.data.schema import SchemaNode
 from parqx.metadata_report import (
+    COLUMN_HEADINGS,
     ENTRY_HEADINGS,
     GROUP_HEADINGS,
     NO_ENTRIES,
     SCHEMA_HEADINGS,
+    column_row,
     entry_row,
     group_row,
     overview_table,
@@ -46,9 +48,14 @@ def _entry_details(entry: KeyValue) -> str:
     return f"Key\n{key}\n\nValue\n{value}"
 
 
-def _group_details(group: RowGroup) -> str:
-    number, rows, size, codec = group_row(group)
-    return f"Group {number}\nRows {rows}\nCompressed size\n{size}\nCompression {codec}"
+def _column_details(column: ColumnChunk) -> str:
+    path, minimum, maximum, nulls = column_row(column)
+    logical = escape_controls(column.logical_type or "—")
+    return (
+        f"Path\n{path}\n\nPhysical    {column.physical_type}\nLogical     {logical}\n"
+        f"Codec       {column.compression}\nMin         {minimum}\n"
+        f"Max         {maximum}\nNull Count  {nulls}"
+    )
 
 
 class MetadataDetails(ScalarReader):
@@ -89,6 +96,7 @@ class MetadataDialog(ModalScreen[None]):
             max-height: 4;
         }
         #sections { margin: 1 0; }
+        #group-summary { color: $accent; }
         ContentSwitcher { height: 1fr; }
         #hints { margin-top: 1; color: $text-muted; }
     }
@@ -112,11 +120,17 @@ class MetadataDialog(ModalScreen[None]):
             format_details=_field_details,
         )
         self._groups = MetadataList[RowGroup](
-            "row-groups",
-            GROUP_HEADINGS,
-            (10, 19, 49, 22),
-            group_row,
-            format_details=_group_details,
+            "row-groups", GROUP_HEADINGS, (10, 19, 49, 22), group_row
+        )
+        self._group: RowGroup | None = None
+        self._group_summary = Static(id="group-summary", markup=False)
+        self._group_summary.display = False
+        self._columns = MetadataList[ColumnChunk](
+            "column-statistics",
+            COLUMN_HEADINGS,
+            (38, 22, 22, 18),
+            column_row,
+            format_details=_column_details,
         )
         self._entries = MetadataList[KeyValue](
             "key-value",
@@ -138,7 +152,10 @@ class MetadataDialog(ModalScreen[None]):
         self._reader = MetadataDetails(classes="metadata-details")
         self._reader.id = "reader"
         self._switcher = ContentSwitcher(
-            *(view for _, view in self._sections), self._reader, initial="summary"
+            *(view for _, view in self._sections),
+            self._columns,
+            self._reader,
+            initial="summary",
         )
         self._ready = False
 
@@ -151,6 +168,7 @@ class MetadataDialog(ModalScreen[None]):
                 markup=False,
             )
             yield self._tabs
+            yield self._group_summary
             yield self._switcher
             yield self._hints
 
@@ -180,15 +198,23 @@ class MetadataDialog(ModalScreen[None]):
         if not self._ready:
             return
         self._index = (self._index + delta) % len(self._sections)
-        _, view = self._sections[self._index]
+        _, section = self._sections[self._index]
         tabs = Text()
         for index, (title, _) in enumerate(self._sections):
             tabs.append(f" {title} ", "bold reverse" if index == self._index else "dim")
             tabs.append("  ")
         self._tabs.update(tabs)
-        hints = "← → Sections    ↑ ↓ Move"
-        if isinstance(view, MetadataList) and view.has_details:
-            hints += "    Enter Details"
+        view = (
+            self._columns
+            if section is self._groups and self._group is not None
+            else section
+        )
+        self._group_summary.display = view is self._columns
+        hints = "← → Sections   ↑ ↓ Move"
+        if isinstance(view, MetadataList) and view.selected is not None:
+            hints += "   Enter Columns" if view is self._groups else "   Enter Details"
+        if view is self._columns:
+            hints += "   Backspace Back"
         self._hints.update(hints + "    Esc Close")
         self._reader.clear()
         self._switcher.current = view.id
@@ -197,6 +223,15 @@ class MetadataDialog(ModalScreen[None]):
     def action_details(self) -> None:
         """Format only the item the user has opened."""
         view = self._switcher.visible_content
+        if view is self._groups and (group := self._groups.selected) is not None:
+            self._group = group
+            number, rows, size, codec = group_row(group)
+            self._group_summary.update(
+                f"Column Statistics · Group {number} · {rows} rows · {size} · {codec}"
+            )
+            self._columns.load(group.columns)
+            self.action_section(0)
+            return
         if not isinstance(view, MetadataList) or (text := view.details()) is None:
             return
         self._switcher.current = self._reader.id
@@ -211,4 +246,7 @@ class MetadataDialog(ModalScreen[None]):
     def action_back(self) -> None:
         """Restore the parent list at its retained position."""
         if self._switcher.visible_content is self._reader:
+            self.action_section(0)
+        elif self._switcher.visible_content is self._columns:
+            self._group = None
             self.action_section(0)

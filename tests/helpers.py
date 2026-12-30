@@ -52,6 +52,12 @@ def assert_iris_overview(report: str) -> None:
     assert "Created By DuckDB" in report
 
 
+def assert_iris_statistics(report: str) -> None:
+    """The same recorded bounds must be visible in both human reports."""
+    assert "sepal.length 4.3 7.9 0" in report
+    assert "variety Setosa Virginica 0" in report
+
+
 async def wait_for(predicate: Callable[[], bool], pilot: Pilot[Any]) -> None:
     """Wait for an observable worker result while pumping the UI."""
     async with asyncio.timeout(5):

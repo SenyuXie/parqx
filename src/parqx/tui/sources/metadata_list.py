@@ -43,7 +43,7 @@ class MetadataList[Item](ScrollView):
         weights: tuple[int, ...],
         format_row: Callable[[Item], tuple[str, ...]],
         *,
-        format_details: Callable[[Item], str],
+        format_details: Callable[[Item], str] | None = None,
         empty_message: str = "No entries.",
     ) -> None:
         """Reserve proportional column widths with a fixed heading row."""
@@ -59,18 +59,20 @@ class MetadataList[Item](ScrollView):
     def load(self, items: tuple[Item, ...]) -> None:
         """Attach the file's items without preformatting their contents."""
         self._items = items
+        self._cursor = 0
+        self.scroll_to(y=0, animate=False, immediate=True)
         self.virtual_size = Size(1, max(1, len(items)) + 1)
         self.refresh()
 
     @property
-    def has_details(self) -> bool:
-        """Whether Enter can open this selection."""
-        return bool(self._items)
+    def selected(self) -> Item | None:
+        """Return the highlighted item in this section."""
+        return self._items[self._cursor] if self._items else None
 
     def details(self) -> str | None:
         """Format just the highlighted item on demand."""
-        if self.has_details:
-            return self._format_details(self._items[self._cursor])
+        if self._format_details is not None and (item := self.selected) is not None:
+            return self._format_details(item)
         return None
 
     def action_move(self, delta: int) -> None:

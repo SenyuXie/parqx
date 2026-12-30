@@ -88,7 +88,11 @@ previews, including private batch budgeting and compaction helpers.
 and CLI independently of the browsing schema. It treats the inspected path as
 a literal file so its size and footer agree. `data.schema` reconstructs the
 original path segments from child counts in file order. `data.row_groups`
-summarizes compressed chunk sizes and codecs. `data.key_value` preserves
+matches chunks to schema leaves by ordinal and reads their recorded bounds,
+null counts and codecs. Check group isolation, missing statistics, decimal
+scale and fractional times here. DuckDB supplies the Iris bounds, including
+`variety`. For Decimal precision above 38 the reader checks the Arrow footer
+to avoid rounded bounds. `data.key_value` preserves
 ordered, repeated entries. DuckDB reports both absent and empty values as
 empty bytes, so the reader checks field presence in the compact Parquet
 footer when necessary. Verify footer values and
