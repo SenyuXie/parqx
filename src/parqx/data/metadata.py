@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from glob import escape as escape_glob
+from os.path import samestat
 from pathlib import Path
 from stat import S_ISREG
 
@@ -30,12 +31,18 @@ def read_overview(path: Path, *, memory_limit: str, threads: int) -> ParquetOver
     with connect(memory_limit=memory_limit, threads=threads) as connection:
         row = connection.execute(
             """
-            SELECT num_rows, num_children, num_row_groups, created_by
-            FROM parquet_file_metadata($1), parquet_schema($1)
+            SELECT file_name, num_rows, num_children, num_row_groups, created_by
+            FROM parquet_file_metadata($1)
+            JOIN parquet_schema($1) USING (file_name)
             WHERE column_id = 0
             """,
             [literal_path],
         ).fetchone()
     if row is None:
         raise ValueError("The Parquet file has no metadata")
-    return ParquetOverview(stat.st_size, *row)
+    file_name, num_rows, num_columns, num_row_groups, created_by = row
+    if not samestat(stat, Path(file_name).stat()):
+        raise ValueError("DuckDB returned metadata for a different file")
+    return ParquetOverview(
+        stat.st_size, num_rows, num_columns, num_row_groups, created_by
+    )
