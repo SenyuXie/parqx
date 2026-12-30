@@ -75,11 +75,13 @@ class ParquetSource:
     def read_overview(self) -> ParquetOverview:
         """Inspect the file backing this source with its existing read limits."""
         self._check_unchanged()
-        overview = read_overview(
-            self.path, memory_limit=self._memory_limit, threads=self._threads
-        )
-        self._check_unchanged()
-        return overview
+        try:
+            return read_overview(
+                self.path, memory_limit=self._memory_limit, threads=self._threads
+            )
+        finally:
+            # A replacement can also cause the footer read itself to fail.
+            self._check_unchanged()
 
     def read_window(self, start: int, stop: int) -> DataPage:
         """Read an ordered window within the row and retained-byte budgets.

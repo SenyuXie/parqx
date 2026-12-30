@@ -72,7 +72,8 @@ class MetadataDialog(ModalScreen[None]):
                 self._executor, self._source.read_overview
             )
         except Exception as exc:
-            self._body.update(f"Read error: {escape_controls(str(exc))}")
+            reason = str(exc) or type(exc).__name__
+            self._body.update(f"Read error: {escape_controls(reason)}")
         else:
             table = overview_table(overview)
             table.expand = True

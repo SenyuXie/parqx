@@ -1,13 +1,20 @@
 """Inspect a source's Parquet metadata without changing the browsing session."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event
+from typing import Any
 from unittest.mock import patch
 
+import duckdb
 import pytest
 from textual.containers import VerticalScroll
-from textual.widgets import Input, Static
+from textual.pilot import Pilot
+from textual.widgets import Input, Static, TabbedContent
 
 from parqx.config import ParqxConfig
+from parqx.data.metadata import ParquetOverview
 from parqx.data.parquet import ParquetSource
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
@@ -18,10 +25,153 @@ from tests.helpers import (
     assert_iris_overview,
     open_query,
     press_run_button,
+    select_tab,
     visible_text,
     wait_for,
     wait_for_source_table,
 )
+
+
+@asynccontextmanager
+async def pending_overview(
+    pilot: Pilot[Any], *, failure: Exception | None = None
+) -> AsyncGenerator[None, None]:
+    """Hold the requested footer in DuckDB while the UI remains interactive."""
+    started, release, finished = Event(), Event(), Event()
+    fetchone = duckdb.DuckDBPyConnection.fetchone
+    inspect = ParquetSource.read_overview
+
+    def delayed_fetch(connection: duckdb.DuckDBPyConnection) -> tuple[Any, ...] | None:
+        row = fetchone(connection)
+        started.set()
+        assert release.wait(timeout=15)
+        if failure is not None:
+            raise failure
+        return row
+
+    def observed_read(source: ParquetSource) -> ParquetOverview:
+        # Wait for the whole read, including cleanup and the final source check.
+        try:
+            return inspect(source)
+        finally:
+            finished.set()
+
+    try:
+        with (
+            patch.object(ParquetSource, "read_overview", observed_read),
+            patch.object(duckdb.DuckDBPyConnection, "fetchone", delayed_fetch),
+        ):
+            await pilot.press("m")
+            await wait_for(started.is_set, pilot)
+        body = pilot.app.screen.query_one("#overview", Static)
+        assert "Loading" in visible_text(body)
+        yield
+        assert not finished.is_set()
+    finally:
+        release.set()
+    await wait_for(finished.is_set, pilot)
+
+
+async def test_replaced_file_requires_reopening_the_source(
+    small_parquet: Path, iris_parquet: Path
+) -> None:
+    replacement = small_parquet.with_name("replacement.parquet")
+    replacement.write_bytes(iris_parquet.read_bytes())
+    app = Parqx([small_parquet])
+    async with app.run_test() as pilot:
+        table = await wait_for_source_table(app, pilot)
+        table.focus()
+        async with pending_overview(pilot):
+            replacement.replace(small_parquet)
+        body = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "Read error" in visible_text(body), pilot)
+        assert "Reopen" in visible_text(body)
+        assert "Rows" not in visible_text(body)
+        await pilot.press("escape")
+        assert table.has_focus
+        assert table.row_count == 5
+
+        await pilot.press("ctrl+w")
+        await wait_for(lambda: not app.query(ArrowTable), pilot)
+        app.action_toggle_sources()
+        app.query_one(SourcesTree).focus()
+        await pilot.press("home", "enter")
+        reopened = await wait_for_source_table(app, pilot)
+        reopened.focus()
+        await pilot.press("m")
+        body = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
+        assert_iris_overview(visible_text(body))
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["late-success", "late-error"])
+async def test_dismissed_inspection_cannot_disturb_another_file(
+    small_parquet: Path, iris_parquet: Path, fail: bool
+) -> None:
+    app = Parqx([small_parquet, iris_parquet])
+    async with app.run_test() as pilot:
+        tabs = app.query_one(TabbedContent)
+        await wait_for(lambda: len(tabs.query(ArrowTable)) == 2, pilot)
+        first = tabs.get_pane("source-1").query_one(ArrowTable)
+        second = tabs.get_pane("source-2").query_one(ArrowTable)
+        first.focus()
+        failure = duckdb.IOException("late read failure") if fail else None
+        async with pending_overview(pilot, failure=failure):
+            await pilot.press("escape", "down")
+            assert first.has_focus
+            assert first.cursor_row == 1
+            await select_tab(tabs, "source-2", pilot)
+            second.focus()
+            await pilot.press("m")
+            dialog = app.screen
+            body = dialog.query_one("#overview", Static)
+            await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
+            focused = app.focused
+            assert focused is not None
+            assert_iris_overview(visible_text(body))
+
+        await pilot.pause()
+        assert app.screen is dialog
+        assert app.focused is focused
+        assert_iris_overview(visible_text(body))
+        await pilot.press("escape")
+        assert second.has_focus
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (duckdb.IOException("footer unavailable"), "footer unavailable"),
+        (TimeoutError(), "TimeoutError"),
+    ],
+)
+async def test_inspection_failure_stays_in_dialog_and_reopening_retries(
+    iris_parquet: Path, failure: Exception, reason: str
+) -> None:
+    app = Parqx([iris_parquet])
+    async with app.run_test() as pilot:
+        table = await wait_for_source_table(app, pilot)
+        table.focus()
+        await pilot.press("enter", "ctrl+end")
+        browser = app.query_one(TableView).browser
+        root = browser.root
+        assert root is not None
+        cursor, offset = table.cursor_coordinate, table.scroll_offset
+        async with pending_overview(pilot, failure=failure):
+            body = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "Read error" in visible_text(body), pilot)
+        assert reason in visible_text(body)
+        assert app.screen.is_modal
+        await pilot.press("escape")
+        assert table.has_focus
+        assert (table.cursor_coordinate, table.scroll_offset) == (cursor, offset)
+        assert browser.root is root
+        assert not app.load_errors
+
+        await pilot.press("m")
+        retry = app.screen.query_one("#overview", Static)
+        await wait_for(lambda: "DuckDB" in visible_text(retry), pilot)
+        assert_iris_overview(visible_text(retry))
 
 
 async def test_open_overview_without_a_selection(iris_parquet: Path) -> None:

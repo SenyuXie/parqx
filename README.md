@@ -37,6 +37,10 @@ Press `m` in a source table or its value sidebar to see the file size, row count
 top-level column count, row group count and writer. Press `Esc` to return to the
 same place. No row selection is needed, even for an empty file.
 
+You can close Metadata while it loads. If a read fails, press `Esc` and then
+`m` to try again. If the file has changed, close its tab and reopen it from
+Sources to inspect the new version.
+
 To print the same overview from the shell, run
 
 ```bash
