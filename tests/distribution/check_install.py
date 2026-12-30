@@ -129,7 +129,8 @@ def check_cli_entry_points() -> None:
 
         for entry in (["parqx"], [sys.executable, "-m", "parqx"]):
             assert run(*entry, "--version") == f"parqx {metadata.version('parqx')}"
-            assert "metadata" in run(*entry, "--help")
+            help_text = run(*entry, "--help")
+            assert "metadata" in help_text.partition("Commands")[2], help_text
             assert "--full" in run(*entry, "metadata", "--help")
             report = run(*entry, "metadata", sample.name)
             for expected in (sample.name, "Overview", "DuckDB", "150"):

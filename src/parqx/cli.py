@@ -10,7 +10,7 @@ import duckdb
 import typer
 from rich.console import Console
 from rich.text import Text
-from typer.core import TyperCommand
+from typer.core import TyperGroup
 
 from parqx.config import ParqxConfig, load_config
 from parqx.data.metadata import read_overview
@@ -18,9 +18,6 @@ from parqx.logger import setup_logging
 from parqx.metadata_report import overview_table
 from parqx.tui.app import Parqx
 from parqx.tui.cell_formatter import escape_controls
-
-app = typer.Typer(help="Parqx: A TUI Parquet inspector.")
-metadata_app = typer.Typer(add_completion=False)
 
 ConfigOption = Annotated[
     Path | None, typer.Option("--config", help="Use this TOML file for the session.")
@@ -33,8 +30,10 @@ ThreadsOption = Annotated[
 ]
 
 
-class ParqxCommand(TyperCommand):
-    """Dispatch before Typer normalizes paths such as ./metadata."""
+class ParqxGroup(TyperGroup):
+    """Keep bare file arguments alongside named subcommands."""
+
+    allow_interspersed_args = True
 
     def main(
         self,
@@ -43,13 +42,21 @@ class ParqxCommand(TyperCommand):
         *rest: Any,
         **extra: Any,
     ) -> Any:
-        """Reserve only the literal first argument for the report command."""
+        """Dispatch before the viewer's variadic paths consume the command name."""
         argv = sys.argv[1:] if args is None else args
-        if argv and argv[0] == "metadata":
-            return metadata_app(
-                argv[1:], f"{prog_name or 'parqx'} metadata", *rest, **extra
+        if argv and (command := self.commands.get(argv[0])) is not None:
+            return command.main(
+                argv[1:], f"{prog_name or self.name} {argv[0]}", *rest, **extra
             )
         return super().main(args, prog_name, *rest, **extra)
+
+
+app = typer.Typer(
+    name="parqx",
+    cls=ParqxGroup,
+    invoke_without_command=True,
+    subcommand_metavar="| COMMAND [ARGS]...",
+)
 
 
 def _settings(
@@ -73,7 +80,7 @@ def _settings(
         raise typer.Exit(code=2) from exc
 
 
-@metadata_app.command()
+@app.command("metadata", short_help="Print a Parquet file's metadata.")
 def report(
     path: Annotated[
         str, typer.Argument(metavar="PATH", help="Parquet file to inspect.")
@@ -111,10 +118,7 @@ def version_callback(value: bool) -> None:
         raise typer.Exit()
 
 
-@app.command(
-    cls=ParqxCommand,
-    epilog="Run parqx metadata PATH for a noninteractive file overview.",
-)
+@app.callback()
 def main(
     paths: Annotated[list[Path], typer.Argument(help="Parquet files to inspect.")],
     config: ConfigOption = None,

@@ -24,16 +24,21 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "user"))
 
 
-@pytest.mark.parametrize(
-    ("option", "output"), [("--version", "parqx"), ("--help", "parqx metadata")]
-)
-def test_information_flags_exit_without_starting_app(option: str, output: str) -> None:
+@pytest.mark.parametrize("option", ["--version", "--help"])
+def test_information_flags_exit_without_starting_app(option: str) -> None:
     Path("parqx.toml").write_text("invalid TOML", encoding="utf-8")
     with patch("parqx.cli.Parqx") as app_class:
         result = runner.invoke(app, [option])
     assert result.exit_code == 0
-    assert output in unstyle(result.stdout)
     app_class.assert_not_called()
+    output = unstyle(result.stdout)
+    if option == "--help":
+        usage, _, commands = output.partition("Commands")
+        assert "PATHS..." in usage
+        assert "--preview-rows" in usage
+        assert "metadata" in commands
+    else:
+        assert output.startswith("parqx ")
 
 
 def test_paths_are_forwarded_in_order(tmp_path: Path) -> None:
@@ -138,6 +143,7 @@ def test_metadata_reports_a_read_failure_on_stderr() -> None:
         (["meta"], ["meta"]),
         (["file", "metadata"], ["file", "metadata"]),
         (["--threads", "2", "metadata"], ["metadata"]),
+        (["file", "--threads", "2", "metadata"], ["file", "metadata"]),
     ],
 )
 def test_only_exact_leading_metadata_selects_the_report(
