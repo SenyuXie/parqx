@@ -1,16 +1,19 @@
 """Stored row groups and per-chunk statistics from the Parquet footer."""
 
+from collections.abc import Iterable, Iterator, Set
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import chain, groupby
 from operator import itemgetter
 from pathlib import Path
+from struct import pack
 
 import duckdb
 
-from parqx.data._footer import Bounds, raw_bounds
-from parqx.data.schema import SchemaNode
+from parqx.data._footer import Bounds, raw_bounds, without_timestamp_bounds
+from parqx.data.duckdb import literal_path
+from parqx.data.schema import SchemaNode, TemporalType
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,80 +55,121 @@ def _decimal(raw: bytes | None, scale: int) -> str | None:
     return format(Decimal(f"{unscaled}e-{scale}"), "f")
 
 
-def _timestamp(value: str | None, raw: bytes | None, logical: str) -> str | None:
-    if raw is None or value not in ("-infinity", "infinity"):
-        return value
-    # DuckDB reserves two finite int64 timestamps as infinity sentinels.
+_FLOAT_FORMATS = {"FLOAT": "<f", "DOUBLE": "<d", "FLOAT16": "<e"}
+
+
+def _float_bound(value: str | None, raw: bytes | None, fmt: str) -> str | None:
+    # DuckDB omits infinities. Do not promote absent or NaN bounds to values.
+    if value is None and raw is not None:
+        if raw == pack(fmt, float("-inf")):
+            return "-Infinity"
+        if raw == pack(fmt, float("inf")):
+            return "+Infinity"
+    return value
+
+
+def _temporal_bound(raw: bytes | None, temporal: TemporalType) -> str | None:
+    if raw is None:
+        return None
     ticks = int.from_bytes(raw, "little", signed=True)
-    if not logical.startswith("TIMESTAMP(NANOS"):
-        # The millisecond and microsecond extremes exceed datetime's year range.
+    # Parquet has no infinity sentinels. Outside the calendar range, preserve
+    # the signed integer in the unit recorded in the schema.
+    epoch = datetime(1970, 1, 1)
+    try:
+        if temporal.kind == "DATE":
+            return (epoch + timedelta(days=ticks)).date().isoformat()
+        digits = {"MILLIS": 3, "MICROS": 6, "NANOS": 9}[temporal.unit]
+        seconds, fraction = divmod(ticks, 10**digits)
+        stamp = epoch + timedelta(seconds=seconds)
+    except OverflowError:
         return str(ticks)
-    seconds, nanos = divmod(ticks, 1_000_000_000)
-    stamp = datetime(1970, 1, 1) + timedelta(seconds=seconds)
-    suffix = "+00" if "isAdjustedToUTC=true" in logical else ""
-    return f"{stamp:%Y-%m-%d %H:%M:%S}.{nanos:09}{suffix}"
+    text = stamp.isoformat(" ")
+    if fraction:
+        text += f".{fraction:0{digits}}".rstrip("0")
+    if temporal.adjusted_to_utc:
+        text += "+00"
+    return text
 
 
-def read_row_groups(
-    connection: duckdb.DuckDBPyConnection,
-    literal_path: str,
-    schema: tuple[SchemaNode, ...],
-) -> tuple[RowGroup, ...]:
-    """Pair chunks with the original schema by leaf ordinal, never by splitting names."""
-    leaves = [
-        (node.path, node.physical_type, node.logical_type, node.wide_decimal_scale)
-        for node in schema
-        if node.physical_type is not None
-    ]
-    numeric = {
-        i
-        for i, (_, _, logical, scale) in enumerate(leaves)
-        if scale is not None or (logical and logical.startswith("TIMESTAMP"))
-    }
+type _ChunkRow = tuple[int, int, int, int, str, str | None, str | None, int | None]
+
+
+def _duckdb_chunks(
+    connection: duckdb.DuckDBPyConnection, path: Path
+) -> Iterator[_ChunkRow]:
     result = connection.execute(
         """
         SELECT row_group_id, row_group_num_rows, column_id, total_compressed_size,
                compression, coalesce(stats_min_value, stats_min),
-               coalesce(stats_max_value, stats_max), stats_null_count, file_name
+               coalesce(stats_max_value, stats_max), stats_null_count
         FROM parquet_metadata(?)
         ORDER BY row_group_id, column_id
         """,
-        [literal_path],
+        [literal_path(path)],
     )
+    return chain.from_iterable(iter(lambda: result.fetchmany(1024), []))
+
+
+def _groups(
+    path: Path,
+    leaves: tuple[SchemaNode, ...],
+    chunks: Iterable[_ChunkRow],
+    *,
+    raw_timestamps: Set[int] = frozenset(),
+) -> tuple[RowGroup, ...]:
+    floats = {
+        i: _FLOAT_FORMATS[kind]
+        for i, node in enumerate(leaves)
+        if (kind := node.logical_type or node.physical_type or "") in _FLOAT_FORMATS
+    }
+    numeric = set(floats) | {
+        i
+        for i, node in enumerate(leaves)
+        if node.wide_decimal_scale is not None
+        or (node.temporal and node.temporal.kind in ("DATE", "TIMESTAMP"))
+    }
     groups: list[RowGroup] = []
     bounds: dict[tuple[int, int], Bounds] | None = None
-    chunks = chain.from_iterable(iter(lambda: result.fetchmany(1024), []))
     for (group_id, count), rows in groupby(chunks, key=itemgetter(0, 1)):
         columns: list[ColumnChunk] = []
         size = 0
-        for leaf, row in zip(leaves, rows, strict=True):
-            names, physical, logical, scale = leaf
-            _, _, index, compressed, codec, lower, upper, nulls, file_name = row
-            if index != len(columns):
+        for node, row in zip(leaves, rows, strict=True):
+            _, _, index, compressed, codec, lower, upper, nulls = row
+            if index != len(columns) or node.physical_type is None:
                 raise ValueError("Column chunk does not match the Parquet schema")
             # Only revisit the footer for values DuckDB cannot represent exactly.
+            scale = node.wide_decimal_scale
+            temporal = node.temporal
+            sentinel = lower in ("infinity", "-infinity") or upper in (
+                "infinity",
+                "-infinity",
+            )
             if index in numeric and (
                 scale is not None
-                or lower in ("infinity", "-infinity")
-                or upper in ("infinity", "-infinity")
+                or (index in floats and (lower is None or upper is None))
+                or index in raw_timestamps
+                or (temporal and sentinel)
             ):
                 if bounds is None:
-                    bounds = raw_bounds(Path(file_name), numeric)
+                    bounds = raw_bounds(path, numeric)
                 if (group_id, index) not in bounds:
                     raise ValueError("Inconsistent Parquet column statistics")
                 raw_min, raw_max = bounds[group_id, index]
                 if scale is not None:
                     lower = _decimal(raw_min, scale)
                     upper = _decimal(raw_max, scale)
-                elif logical:
-                    lower = _timestamp(lower, raw_min, logical)
-                    upper = _timestamp(upper, raw_max, logical)
+                elif temporal:
+                    lower = _temporal_bound(raw_min, temporal)
+                    upper = _temporal_bound(raw_max, temporal)
+                else:
+                    lower = _float_bound(lower, raw_min, floats[index])
+                    upper = _float_bound(upper, raw_max, floats[index])
             size += compressed
             columns.append(
                 ColumnChunk(
-                    names,
-                    physical,
-                    logical,
+                    node.path,
+                    node.physical_type,
+                    node.logical_type,
                     codec,
                     ColumnStatistics(lower, upper, nulls),
                 )
@@ -141,3 +185,29 @@ def read_row_groups(
             )
         )
     return tuple(groups)
+
+
+def read_row_groups(
+    connection: duckdb.DuckDBPyConnection, path: Path, schema: tuple[SchemaNode, ...]
+) -> tuple[RowGroup, ...]:
+    """Pair chunks with the original schema by leaf ordinal, never by splitting names."""
+    leaves = tuple(node for node in schema if node.physical_type is not None)
+    try:
+        return _groups(path, leaves, _duckdb_chunks(connection, path))
+    except duckdb.ConversionException:
+        timestamps = {
+            i
+            for i, node in enumerate(leaves)
+            if node.temporal
+            and node.temporal.kind == "TIMESTAMP"
+            and node.temporal.unit in ("MILLIS", "MICROS")
+        }
+        if not timestamps:
+            raise
+        with without_timestamp_bounds(path, timestamps) as scratch:
+            return _groups(
+                path,
+                leaves,
+                _duckdb_chunks(connection, scratch),
+                raw_timestamps=timestamps,
+            )

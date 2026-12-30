@@ -7,6 +7,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from tests.parquet_footer import rewrite_footer
+
 
 @pytest.fixture
 def iris_parquet() -> Path:
@@ -73,13 +75,8 @@ def entries_parquet(tmp_path: Path) -> Path:
     pq.write_table(pa.table({"id": [1]}, metadata=entries), path)
 
     # PyArrow always writes a value. Remove the empty binary field (0x18 0x00)
-    # from just the "missing" entry, then update the Parquet footer length.
-    data = path.read_bytes()
-    start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
-    footer = data[start:-8].replace(b"missing\x18\x00", b"missing", 1)
-    path.write_bytes(
-        data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
-    )
+    # from just the "missing" entry.
+    rewrite_footer(path, {b"missing\x18\x00": b"missing"})
     return path
 
 

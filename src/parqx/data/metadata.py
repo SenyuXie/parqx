@@ -1,12 +1,11 @@
 """Read stored Parquet metadata independently of the browsing schema."""
 
 from dataclasses import dataclass
-from glob import escape as escape_glob
 from os.path import samestat
 from pathlib import Path
 from stat import S_ISREG
 
-from parqx.data.duckdb import connect
+from parqx.data.duckdb import connect, literal_path
 from parqx.data.key_value import KeyValue, read_key_values
 from parqx.data.row_groups import RowGroup, read_row_groups
 from parqx.data.schema import SchemaNode, read_schema
@@ -35,23 +34,20 @@ def read_metadata(path: Path, *, memory_limit: str, threads: int) -> ParquetMeta
     stat = path.stat()
     if not S_ISREG(stat.st_mode):
         raise OSError(f"Not a regular file: {path}")
-    # DuckDB expands patterns even in bound parameters. The footer must belong
-    # to the exact path whose size we just read.
-    literal_path = escape_glob(str(path))
     with connect(memory_limit=memory_limit, threads=threads) as connection:
         row = connection.execute(
             """
             SELECT file_name, num_rows, num_row_groups, created_by
             FROM parquet_file_metadata(?)
             """,
-            [literal_path],
+            [literal_path(path)],
         ).fetchone()
         if row is None:
             raise ValueError("The Parquet file has no metadata")
         file_name, num_rows, num_row_groups, created_by = row
-        schema = read_schema(connection, literal_path)
-        row_groups = read_row_groups(connection, literal_path, schema)
-        entries = read_key_values(connection, literal_path)
+        schema = read_schema(connection, path)
+        row_groups = read_row_groups(connection, path, schema)
+        entries = read_key_values(connection, path)
     if not samestat(stat, Path(file_name).stat()):
         raise ValueError("DuckDB returned metadata for a different file")
     return ParquetMetadata(

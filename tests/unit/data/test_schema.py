@@ -1,6 +1,5 @@
 """Parquet schema paths and annotations as stored in the footer."""
 
-from glob import escape as escape_glob
 from pathlib import Path
 
 import pyarrow as pa
@@ -8,11 +7,12 @@ import pyarrow.parquet as pq
 
 from parqx.data.duckdb import connect
 from parqx.data.schema import SchemaNode, read_schema
+from tests.parquet_footer import rewrite_footer
 
 
 def schema_of(path: Path) -> tuple[SchemaNode, ...]:
     with connect(memory_limit="64MB", threads=1) as connection:
-        return read_schema(connection, escape_glob(str(path)))
+        return read_schema(connection, path)
 
 
 def test_typed_empty_file_retains_groups_and_leaves(empty_parquet: Path) -> None:
@@ -61,13 +61,8 @@ def test_integer_width_and_sign_without_legacy_annotations(tmp_path: Path) -> No
 
     # PyArrow writes both annotations. Remove converted_type (field 6) and
     # change the compact field delta for logicalType (field 10) from 4 to 6.
-    data = path.read_bytes()
-    start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
-    footer = data[start:-8].replace(b"tiny\x25\x1e\x4c", b"tiny\x6c", 1)
-    footer = footer.replace(b"wide\x25\x1c\x4c", b"wide\x6c", 1)
-    assert len(footer) == len(data[start:-8]) - 4
-    path.write_bytes(
-        data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+    rewrite_footer(
+        path, {b"tiny\x25\x1e\x4c": b"tiny\x6c", b"wide\x25\x1c\x4c": b"wide\x6c"}
     )
 
     assert schema_of(path) == (
@@ -108,3 +103,7 @@ def test_temporal_annotations_identify_unit_and_utc_adjustment(tmp_path: Path) -
     clock, instant = schema_of(path)
     assert clock.logical_type == "TIME(MILLIS, isAdjustedToUTC=false)"
     assert instant.logical_type == "TIMESTAMP(NANOS, isAdjustedToUTC=true)"
+    assert clock.temporal is not None
+    assert (clock.temporal.unit, clock.temporal.adjusted_to_utc) == ("MILLIS", False)
+    assert instant.temporal is not None
+    assert (instant.temporal.unit, instant.temporal.adjusted_to_utc) == ("NANOS", True)

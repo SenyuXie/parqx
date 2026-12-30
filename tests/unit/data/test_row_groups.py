@@ -9,6 +9,7 @@ import pytest
 
 from parqx.data.metadata import read_metadata
 from parqx.data.row_groups import ColumnStatistics, RowGroup
+from tests.parquet_footer import rewrite_footer
 
 
 def groups_for(path: Path) -> tuple[RowGroup, ...]:
@@ -74,6 +75,12 @@ def test_decimal_bounds_beyond_duckdb_precision(tmp_path: Path) -> None:
     assert last.columns[1].statistics == ColumnStatistics(None, None, 1)
 
 
+def _equal_bounds(value: bytes) -> bytes:
+    """PyArrow writes both legacy and current bounds, plus a zero null count."""
+    pair = b"\x18" + value + b"\x18" + value
+    return pair + b"\x16\x00\x28" + value + b"\x18" + value + b"\x11\x11"
+
+
 @pytest.mark.parametrize("bound", ["min", "max"])
 def test_single_wide_decimal_bound(tmp_path: Path, bound: str) -> None:
     path = tmp_path / "single-bound.parquet"
@@ -85,17 +92,8 @@ def test_single_wide_decimal_bound(tmp_path: Path, bound: str) -> None:
     # statistics with just null_count (field 3) and max_value (5) or min_value (6).
     # DECIMAL(50, 2) uses 21 big-endian bytes prefixed by the length 0x15.
     value = b"\x15" + int(amount.replace(".", "")).to_bytes(21, "big", signed=True)
-    pair = b"\x18" + value + b"\x18" + value
-    both = pair + b"\x16\x00\x28" + value + b"\x18" + value + b"\x11\x11"
     single = b"\x36\x00" + (b"\x38" if bound == "min" else b"\x28") + value
-    data = path.read_bytes()
-    start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
-    footer = data[start:-8]
-    assert footer.count(both) == 1
-    footer = footer.replace(both, single)
-    path.write_bytes(
-        data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
-    )
+    rewrite_footer(path, {_equal_bounds(value): single})
 
     assert groups_for(path)[0].columns[0].statistics == ColumnStatistics(
         amount if bound == "min" else None, amount if bound == "max" else None, 0
@@ -117,3 +115,75 @@ def test_finite_timestamp_bounds_at_nanosecond_limits(
         f"2262-04-11 23:47:16.854775807{suffix}",
         0,
     )
+
+
+@pytest.mark.parametrize("dtype", [pa.float16(), pa.float32(), pa.float64()])
+def test_infinite_float_bounds_are_distinct_from_missing_statistics(
+    tmp_path: Path, dtype: pa.DataType
+) -> None:
+    path = tmp_path / "infinite.parquet"
+    values = pa.array([float("-inf"), 1.25, -2.5, float("inf"), None, None], type=dtype)
+    pq.write_table(pa.table({"value": values}), path, row_group_size=2)
+    assert [group.columns[0].statistics for group in groups_for(path)] == [
+        ColumnStatistics("-Infinity", "1.25", 0),
+        ColumnStatistics("-2.5", "+Infinity", 0),
+        ColumnStatistics(None, None, 2),
+    ]
+
+
+def test_date_bounds_are_finite_even_at_duckdb_sentinels(tmp_path: Path) -> None:
+    path = tmp_path / "dates.parquet"
+    limit = 2**31 - 1
+    values = pa.array([-limit, limit], type=pa.date32())
+    pq.write_table(pa.table({"date": values}), path)
+    assert groups_for(path)[0].columns[0].statistics == ColumnStatistics(
+        str(-limit), str(limit), 0
+    )
+
+
+@pytest.mark.parametrize(
+    ("dtype", "ticks", "ordinary"),
+    [
+        (pa.timestamp("ms"), 10**16, "1970-01-01 00:00:00.123"),
+        (pa.timestamp("us", "UTC"), -(2**63), "1970-01-01 00:00:00.000123+00"),
+    ],
+)
+def test_extreme_timestamps_do_not_hide_other_footer_statistics(
+    tmp_path: Path, dtype: pa.DataType, ticks: int, ordinary: str
+) -> None:
+    path = tmp_path / "timestamps[1].parquet"
+    stamps = pa.array([123, None, ticks, ticks], type=dtype)
+    table = pa.table({"stamp": stamps, "code": ["a", "b", "z", None]})
+    pq.write_table(
+        table, path, row_group_size=2, compression={"stamp": "snappy", "code": "gzip"}
+    )
+    first, last = groups_for(path)
+    assert first.columns[0].statistics == ColumnStatistics(ordinary, ordinary, 1)
+    assert last.columns[0].statistics == ColumnStatistics(str(ticks), str(ticks), 0)
+    assert last.columns[1].statistics == ColumnStatistics("z", "z", 1)
+    assert last.compression == "Mixed"
+    assert last.num_rows == 2
+
+
+def test_timestamp_retry_preserves_single_bounds_and_does_not_change_file(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "single.parquet"
+    stamps = pa.array([10**16], type=pa.timestamp("ms"))
+    table = pa.table(
+        {
+            "id": [12345],
+            "stamp": stamps,
+            "price": pa.array([Decimal("0.0000000001")], type=pa.decimal128(38, 10)),
+        }
+    )
+    pq.write_table(table, path)
+    # Keep only the id's min_value (field 6), without max or null count.
+    value = b"\x08" + (12345).to_bytes(8, "little")
+    rewrite_footer(path, {_equal_bounds(value): b"\x68" + value})
+    original = path.read_bytes()
+    (group,) = groups_for(path)
+    assert path.read_bytes() == original
+    assert group.columns[0].statistics == ColumnStatistics("12345", None, None)
+    assert group.columns[1].statistics == ColumnStatistics(str(10**16), str(10**16), 0)
+    assert group.columns[2].statistics.min == "0.0000000001"

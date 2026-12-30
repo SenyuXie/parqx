@@ -8,6 +8,8 @@ from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from enum import IntEnum
 from pathlib import Path
+from shutil import copyfileobj
+from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 
@@ -26,14 +28,20 @@ class _CompactType(IntEnum):
     STRUCT = 12
 
 
+def _seek_footer(file: BinaryIO) -> int:
+    """Position the stream at the footer and return its exclusive end."""
+    end = file.seek(-8, 2)
+    start = end - int.from_bytes(file.read(4), "little")
+    if start < 4 or file.read(4) != b"PAR1":
+        raise ValueError("Invalid Parquet footer")
+    file.seek(start)
+    return end
+
+
 @contextmanager
 def _footer(path: Path) -> Generator[BinaryIO]:
     with path.open("rb") as file:
-        end = file.seek(-8, 2)
-        start = end - int.from_bytes(file.read(4), "little")
-        if start < 4 or file.read(4) != b"PAR1":
-            raise ValueError("Invalid Parquet footer")
-        file.seek(start)
+        end = _seek_footer(file)
         yield file
         if file.tell() > end:
             raise ValueError("Truncated Parquet footer")
@@ -69,39 +77,65 @@ def missing_values(path: Path, count: int) -> set[int]:
 type Bounds = tuple[bytes | None, bytes | None]
 
 
-def raw_bounds(path: Path, columns: set[int]) -> dict[tuple[int, int], Bounds]:
-    """Read binary bounds independently for selected leaf ordinals."""
-    bounds: dict[tuple[int, int], Bounds] = {}
-    with _footer(path) as file:
-        # FileMetaData.row_groups (4) -> RowGroup.columns (1).
-        for group in _struct_list(file, 4):
-            for column in _struct_list(file, 1):
-                if column in columns:
-                    # ColumnChunk.meta_data (3) -> ColumnMetaData.statistics (12).
-                    bounds[group, column] = _bounds(file, (3, 12))
-                else:
-                    _skip(file, _CompactType.STRUCT)
-    return bounds
+def _chunks(file: BinaryIO, columns: set[int]) -> Iterator[tuple[int, int]]:
+    # FileMetaData.row_groups (4) -> RowGroup.columns (1).
+    for group in _struct_list(file, 4):
+        for column in _struct_list(file, 1):
+            if column in columns:
+                yield group, column
+            else:
+                _skip(file, _CompactType.STRUCT)
 
 
-def _bounds(file: BinaryIO, path: tuple[int, ...]) -> Bounds:
-    """Prefer min_value/max_value over deprecated min/max for each bound."""
-    values: dict[int, bytes] = {}
-    result: Bounds = (None, None)
+def _bound_fields(
+    file: BinaryIO, path: tuple[int, ...] = (3, 12)
+) -> Iterator[tuple[int, int]]:
+    # ColumnChunk.meta_data (3) -> ColumnMetaData.statistics (12).
     for field, kind in _fields(file):
         if path and (field, kind) == (path[0], _CompactType.STRUCT):
-            result = _bounds(file, path[1:])
+            yield from _bound_fields(file, path[1:])
         elif not path and field in (1, 2, 5, 6) and kind == _CompactType.BINARY:
             length = _varint(file, 31)
             # Only fixed-size numeric statistics are requested here.
             if length > 1024:
                 raise ValueError("Oversized numeric statistic in Parquet footer")
-            values[field] = file.read(length)
+            yield field, length
         else:
             _skip(file, kind)
-    if path:
-        return result
-    return values.get(6, values.get(2)), values.get(5, values.get(1))
+
+
+def raw_bounds(path: Path, columns: set[int]) -> dict[tuple[int, int], Bounds]:
+    """Read binary bounds independently for selected leaf ordinals."""
+    bounds: dict[tuple[int, int], Bounds] = {}
+    with _footer(path) as file:
+        for key in _chunks(file, columns):
+            values = {field: file.read(size) for field, size in _bound_fields(file)}
+            # Prefer min_value/max_value over deprecated min/max for each bound.
+            bounds[key] = values.get(6, values.get(2)), values.get(5, values.get(1))
+    return bounds
+
+
+@contextmanager
+def without_timestamp_bounds(path: Path, columns: set[int]) -> Generator[Path]:
+    """Give DuckDB a private footer-only copy with safe placeholder timestamps.
+
+    An out-of-range timestamp aborts parquet_metadata even when the query
+    excludes that column. Preserve every other field, including single-sided
+    bounds. The caller reads the selected timestamps from the original footer.
+    """
+    with TemporaryDirectory(prefix="parqx-footer-") as directory:
+        scratch = Path(directory) / "metadata.parquet"
+        with path.open("rb") as source, scratch.open("x+b") as copy:
+            _seek_footer(source)
+            copy.write(b"PAR1")
+            copyfileobj(source, copy)
+            end = _seek_footer(copy)
+            for _ in _chunks(copy, columns):
+                for _, length in _bound_fields(copy):
+                    if length != 8 or copy.tell() + length > end:
+                        raise ValueError("Invalid Parquet timestamp bound")
+                    copy.write(bytes(8))
+        yield scratch
 
 
 def _has_value(file: BinaryIO) -> bool:
