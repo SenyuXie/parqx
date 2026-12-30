@@ -11,7 +11,7 @@ import pyarrow as pa
 
 from parqx.catalog import SourceIssue, SourceSpec
 from parqx.config import ParqxConfig
-from parqx.data.duckdb import TruncationReason, connect, read_preview
+from parqx.data.duckdb import TruncationReason, connect, parquet_relation, read_preview
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def execute_query(
                 raise ValueError("Enter one SELECT query (WITH is supported).")
             for source in sources:
                 try:
-                    relation = connection.read_parquet(str(source.path))
+                    relation = parquet_relation(connection, source.path)
                 except (
                     duckdb.IOException,
                     duckdb.InvalidInputException,

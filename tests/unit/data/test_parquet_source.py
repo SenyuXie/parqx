@@ -12,8 +12,23 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
+from parqx.data.metadata import read_metadata
 from parqx.data.parquet import ParquetSource
 from parqx.data.view import PageCache
+
+
+def test_browsing_and_metadata_use_the_literal_source_path(tmp_path: Path) -> None:
+    path = tmp_path / "sales[1].parquet"
+    table = pa.table({"amount": [42, 73]})
+    pq.write_table(table, path)
+    pq.write_table(pa.table({"other": [9]}), tmp_path / "sales1.parquet")
+
+    source = ParquetSource(
+        path, page_rows=10, page_bytes=1024, memory_limit="64MB", threads=1
+    )
+    assert source.row_count == source.read_metadata().num_rows == 2
+    assert source.schema.names == ["amount"]
+    assert source.read_window(0, 2).table.equals(table)
 
 
 def test_metadata_and_ordered_cross_group_windows(tmp_path: Path) -> None:
@@ -51,6 +66,9 @@ def test_metadata_does_not_decode_column_data(tmp_path: Path) -> None:
     with path.open("r+b") as file:
         file.seek(int(metadata[0]))
         file.write(b"\xff" * 32)
+    overview = read_metadata(path, memory_limit="64MB", threads=1)
+    assert overview.num_rows == 1000
+    assert overview.num_columns == 1
     source = ParquetSource(
         path,
         page_rows=4096,
@@ -119,6 +137,28 @@ def test_source_file_changes_are_rejected(small_parquet: Path) -> None:
     small_parquet.write_bytes(b"changed")
     with pytest.raises(OSError, match=r"source file changed.*Reopen"):
         source.read_window(0, 5)
+
+
+def test_source_change_during_failed_inspection_requires_reopening(
+    small_parquet: Path,
+) -> None:
+    source = ParquetSource(
+        small_parquet,
+        page_rows=4096,
+        page_bytes=4 * 1024 * 1024,
+        memory_limit="256MB",
+        threads=2,
+    )
+
+    def change_and_fail(*_args: object) -> None:
+        small_parquet.write_bytes(b"changed")
+        raise duckdb.IOException("invalid footer")
+
+    with (
+        patch.object(duckdb.DuckDBPyConnection, "execute", side_effect=change_and_fail),
+        pytest.raises(OSError, match=r"source file changed.*Reopen"),
+    ):
+        source.read_metadata()
 
 
 def test_window_byte_budget_applies_across_batches(tmp_path: Path) -> None:

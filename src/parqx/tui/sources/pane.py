@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from concurrent.futures import Executor
+from typing import ClassVar
 
 from textual import on, work
 from textual.app import ComposeResult
+from textual.binding import Binding, BindingType
 from textual.content import Content
 from textual.timer import Timer
 from textual.widgets import Static, TabPane
@@ -16,6 +18,7 @@ from parqx.catalog import SourceIssue, SourceSpec
 from parqx.config import ParqxConfig
 from parqx.data.parquet import ParquetSource
 from parqx.data.view import DataPage, PageCache
+from parqx.tui.sources.metadata import MetadataDialog
 from parqx.tui.sources.read_schedule import ReadContext, ReadRequest, SourceReadSchedule
 from parqx.tui.table.arrow_table import ArrowTable
 from parqx.tui.table.view import TableView
@@ -31,6 +34,8 @@ class SourcePane(TabPane):
     reserved by its schedule and delivers their outcomes on the UI thread.
     The app owns source metadata loading and the catalog, which outlive tabs.
     """
+
+    BINDINGS: ClassVar[list[BindingType]] = [Binding("m", "metadata", "Metadata")]
 
     DEFAULT_CSS = """
     SourcePane {
@@ -53,6 +58,7 @@ class SourcePane(TabPane):
         id: str,
         config: ParqxConfig,
         executor: Executor | None = None,
+        inspection_executor: Executor | None = None,
     ) -> None:
         """Create a source tab awaiting metadata.
 
@@ -62,11 +68,14 @@ class SourcePane(TabPane):
             config: Shared application budgets for page caching and scheduling.
             id: The pane's ID in its tabbed container.
             executor: Pool for source page reads; None uses the default executor.
+            inspection_executor: Separate pool for on-demand footer inspections.
         """
         super().__init__(Content(title), id=id)
+        self._source_title = title
         self._spec = spec
         self._config = config
         self._executor = executor
+        self._inspection_executor = inspection_executor
         self._source: ParquetSource | None = None
         self._page_timer: Timer | None = None
         self._schedule = SourceReadSchedule()
@@ -108,6 +117,19 @@ class SourcePane(TabPane):
         self._error.update(f"Open error: {issue}")
         self._error.tooltip = Content(str(issue))
         self._error.display = True
+
+    def action_metadata(self) -> None:
+        """Open a fresh overview from the focused source table or value browser."""
+        if (
+            self._source is not None
+            and self.view is not None
+            and self.view.has_focus_within
+        ):
+            self.app.push_screen(  # pyright: ignore[reportUnknownMemberType]
+                MetadataDialog(
+                    self._source_title, self._source, self._inspection_executor
+                )
+            )
 
     def _read_context(self) -> ReadContext | None:
         """Borrow the currently displayed source data and pending selection."""

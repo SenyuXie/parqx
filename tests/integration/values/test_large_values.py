@@ -16,25 +16,7 @@ from parqx.tui.values.children import ValueChildren
 from parqx.tui.values.document import ContainerDocument, ScalarDocument, index_document
 from parqx.tui.values.node import BrowseRoot
 from parqx.tui.values.reader import ScalarReader
-from tests.helpers import run_query, wait_for, wait_for_source_table
-
-
-def pause_indexing(
-    patch: pytest.MonkeyPatch, document_type: type[ContainerDocument | ScalarDocument]
-) -> tuple[asyncio.Event, asyncio.Event]:
-    started, release = asyncio.Event(), asyncio.Event()
-
-    async def delayed(
-        document: ContainerDocument | ScalarDocument,
-    ) -> AsyncIterator[None]:
-        if isinstance(document, document_type):
-            started.set()
-            await release.wait()
-        async for progress in index_document(document):
-            yield progress
-
-    patch.setattr(document, "index_document", delayed)
-    return started, release
+from tests.helpers import pause_indexing, run_query, wait_for, wait_for_source_table
 
 
 async def test_theme_switch_keeps_partial_field_index_and_pending_end(

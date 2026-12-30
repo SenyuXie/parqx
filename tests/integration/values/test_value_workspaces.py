@@ -91,6 +91,44 @@ async def test_native_maximize_keeps_table_and_nested_browser_together(
         assert browser.options.highlighted == 2
 
 
+async def test_metadata_restores_a_maximized_table_and_nested_reader(
+    paged_values_parquet: Path,
+) -> None:
+    app = Parqx([paged_values_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        table = await wait_for_source_table(app, pilot)
+        view = app.query_one(TableView)
+        browser = view.browser
+        table.cursor_type = "row"
+        table.focus()
+        app.screen.action_maximize()
+        await pilot.press(
+            "enter", "tab", "end", "enter", "pagedown", "escape", "pagedown"
+        )
+        root = browser.root
+        cursor = table.cursor_coordinate
+        offsets = table.scroll_offset, browser.reader.scroll_offset
+        assert root is not None
+        assert browser.reader.text.startswith("row 0\n")
+        assert offsets[0].y > 0
+        assert offsets[1].y > 0
+
+        for control in (table, browser.reader):
+            if control is browser.reader:
+                await pilot.press("tab")
+            assert control.has_focus
+            await pilot.press("m")
+            assert app.screen.is_modal
+            await pilot.press("escape")
+            assert control.has_focus
+            assert app.screen.maximized is view
+            assert table.cursor_coordinate == cursor
+            assert browser.root is root
+            assert browser.reader.text.startswith("row 0\n")
+            assert len(browser.query(".value-crumb")) == 2
+            assert (table.scroll_offset, browser.reader.scroll_offset) == offsets
+
+
 async def test_tabs_restore_independent_nested_paths_and_reading_positions(
     nested_parquet: Path,
 ) -> None:

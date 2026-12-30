@@ -26,9 +26,28 @@ from tests.helpers import (
     press_run_button,
     run_query,
     select_tab,
+    visible_text,
     wait_for,
     wait_for_query_error,
+    wait_for_source_table,
 )
+
+
+async def test_sql_reads_the_same_literal_file_as_the_source_tab(
+    tmp_path: Path,
+) -> None:
+    directory = tmp_path / "amount=51"
+    directory.mkdir()
+    path = directory / "sales[1].parquet"
+    pq.write_table(pa.table({"amount": [42]}), path)
+    pq.write_table(pa.table({"amount": [9]}), directory / "sales1.parquet")
+
+    app = Parqx([path])
+    async with app.run_test() as pilot:
+        source = await wait_for_source_table(app, pilot)
+        assert source.get_cell_at(Coordinate(0, 0)).as_py() == 42
+        result = await run_query(app, pilot, 'SELECT amount FROM "sales[1]"')
+        assert result.get_cell_at(Coordinate(0, 0)).as_py() == 42
 
 
 async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
@@ -59,6 +78,10 @@ async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
         second = tabs.get_pane("source-2").query_one(ArrowTable)
 
         first.focus()
+        await pilot.press("m")
+        title = app.screen.query_one("#metadata-title", Static)
+        assert visible_text(title) == f"Metadata · {labels[0]}"
+        await pilot.press("escape")
         await pilot.press("h", "i", "z", "c")
         assert not first.show_header
         assert not first.show_row_index
@@ -79,6 +102,11 @@ async def test_sources_keep_order_labels_state_and_sql_after_tabs_close(
         assert not second.zebra_stripes
         assert second.cursor_type == "cell"
         assert second.cursor_coordinate == Coordinate(0, 0)
+        second.focus()
+        await pilot.press("m")
+        title = app.screen.query_one("#metadata-title", Static)
+        assert visible_text(title) == f"Metadata · {labels[1]}"
+        await pilot.press("escape")
 
         sql = (
             f"SELECT u.name, sum(o.amount) FROM {specs[1].quoted_name} u "
@@ -153,6 +181,9 @@ async def test_partial_failures_remain_visible_and_healthy_source_is_queryable(
             assert error.display
             assert str(issue.source.path) in str(error.content)
             assert issue.message in str(error.content)
+        await select_tab(tabs, "source-2", pilot)
+        await pilot.press("m")
+        assert not app.screen.is_modal
         result = await run_query(app, pilot, 'SELECT count(*) FROM "smoke"')
         assert result.get_cell_at(Coordinate(0, 0)).as_py() == 5
 
@@ -389,6 +420,8 @@ async def test_metadata_pool_is_bounded_and_does_not_block_sql(tmp_path: Path) -
                 await pilot.pause()
                 assert counts() == (2, 2, 2)
                 assert not app.catalog.snapshot()
+                await pilot.press("m")
+                assert not app.screen.is_modal
                 result = await run_query(app, pilot, "SELECT 42 AS answer")
                 assert result.get_cell_at(Coordinate(0, 0)).as_py() == 42
                 assert counts() == (2, 2, 2)

@@ -237,8 +237,8 @@ def test_python_variables_are_not_implicit_query_sources() -> None:
 @pytest.mark.parametrize(
     ("operation", "failure"),
     [
-        ("read_parquet", duckdb.OutOfMemoryException("memory budget")),
-        ("read_parquet", duckdb.InterruptException("interrupted")),
+        ("query", duckdb.OutOfMemoryException("memory budget")),
+        ("query", duckdb.InterruptException("interrupted")),
         ("create_view", duckdb.InvalidInputException("invalid view")),
     ],
 )
@@ -246,9 +246,7 @@ def test_fatal_registration_errors_propagate(
     small_parquet: Path, operation: str, failure: duckdb.Error
 ) -> None:
     owner = (
-        duckdb.DuckDBPyConnection
-        if operation == "read_parquet"
-        else duckdb.DuckDBPyRelation
+        duckdb.DuckDBPyConnection if operation == "query" else duckdb.DuckDBPyRelation
     )
     with (
         patch.object(owner, operation, side_effect=failure),

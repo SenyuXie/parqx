@@ -14,6 +14,7 @@ import pytest
 from textual.coordinate import Coordinate
 from textual.widgets import TabbedContent
 
+from parqx.data.duckdb import literal_path
 from parqx.tui.app import Parqx
 from parqx.tui.sources.tree import SourcesTree
 from parqx.tui.table.arrow_table import ArrowTable
@@ -155,16 +156,17 @@ async def test_closed_loading_sources_finish_as_ready_or_failed_without_new_view
     failed = small_parquet.with_name("failed.parquet")
     pending.write_bytes(small_parquet.read_bytes())
     failed.write_text("Not a parquet file", encoding="utf-8")
-    started = {str(path): Event() for path in (pending, failed)}
+    started = {path: Event() for path in (pending, failed)}
     release = Event()
     execute = duckdb.DuckDBPyConnection.execute
 
     def delayed_metadata(
         connection: duckdb.DuckDBPyConnection, query: str, parameters: Any = None
     ) -> duckdb.DuckDBPyConnection:
-        if "parquet_schema" in query and parameters[0] in started:
-            started[parameters[0]].set()
-            assert release.wait(timeout=15)
+        for path, event in started.items():
+            if "parquet_schema" in query and parameters[0] == literal_path(path):
+                event.set()
+                assert release.wait(timeout=15)
         return execute(connection, query, parameters)
 
     app = Parqx([pending, failed, small_parquet])

@@ -1,0 +1,55 @@
+"""Read stored Parquet metadata independently of the browsing schema."""
+
+from dataclasses import dataclass
+from os.path import samestat
+from pathlib import Path
+from stat import S_ISREG
+
+from parqx.data.duckdb import connect, literal_path
+from parqx.data.key_value import KeyValue, read_key_values
+from parqx.data.row_groups import RowGroup, read_row_groups
+from parqx.data.schema import SchemaNode, read_schema
+
+
+@dataclass(frozen=True, slots=True)
+class ParquetMetadata:
+    """Stored fields and whole-file counts, including empty row groups."""
+
+    file_size_bytes: int
+    num_rows: int
+    num_row_groups: int
+    created_by: str | None
+    schema: tuple[SchemaNode, ...]
+    row_groups: tuple[RowGroup, ...]
+    key_value_metadata: tuple[KeyValue, ...]
+
+    @property
+    def num_columns(self) -> int:
+        """Count only the schema root's immediate children."""
+        return sum(len(node.path) == 1 for node in self.schema)
+
+
+def read_metadata(path: Path, *, memory_limit: str, threads: int) -> ParquetMetadata:
+    """Read the file footer in one bounded connection without scanning rows."""
+    stat = path.stat()
+    if not S_ISREG(stat.st_mode):
+        raise OSError(f"Not a regular file: {path}")
+    with connect(memory_limit=memory_limit, threads=threads) as connection:
+        row = connection.execute(
+            """
+            SELECT file_name, num_rows, num_row_groups, created_by
+            FROM parquet_file_metadata(?)
+            """,
+            [literal_path(path)],
+        ).fetchone()
+        if row is None:
+            raise ValueError("The Parquet file has no metadata")
+        file_name, num_rows, num_row_groups, created_by = row
+        schema = read_schema(connection, path)
+        row_groups = read_row_groups(connection, path, schema)
+        entries = read_key_values(connection, path)
+    if not samestat(stat, Path(file_name).stat()):
+        raise ValueError("DuckDB returned metadata for a different file")
+    return ParquetMetadata(
+        stat.st_size, num_rows, num_row_groups, created_by, schema, row_groups, entries
+    )

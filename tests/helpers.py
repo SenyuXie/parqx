@@ -1,18 +1,61 @@
 """Shared UI actions; wait for observable state instead of fixed delays."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 from unittest.mock import Mock
 
+import pytest
 from textual.command import Command, CommandList, CommandPalette
 from textual.pilot import Pilot
+from textual.widget import Widget
 from textual.widgets import Button, Input, TabbedContent, Tabs
 
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
 from parqx.tui.query.workspace import QueryWorkspace
 from parqx.tui.table.arrow_table import ArrowTable
+from parqx.tui.values import document
+from parqx.tui.values.document import ContainerDocument, ScalarDocument, index_document
+
+
+def pause_indexing(
+    patch: pytest.MonkeyPatch, document_type: type[ContainerDocument | ScalarDocument]
+) -> tuple[asyncio.Event, asyncio.Event]:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(
+        document: ContainerDocument | ScalarDocument,
+    ) -> AsyncIterator[None]:
+        if isinstance(document, document_type):
+            started.set()
+            await release.wait()
+        async for progress in index_document(document):
+            yield progress
+
+    patch.setattr(document, "index_document", delayed)
+    return started, release
+
+
+def visible_text(body: Widget) -> str:
+    """Read rendered text with column padding and line wrapping normalized."""
+    lines = [body.render_line(y).text for y in range(body.size.height)]
+    return " ".join(" ".join(lines).split())
+
+
+def assert_iris_overview(report: str) -> None:
+    """Both interfaces present the same stored values for the Iris sample."""
+    assert "File size 2.39 KiB (2,446 B)" in report
+    assert "Rows 150" in report
+    assert "Columns 5" in report
+    assert "Row groups 1" in report
+    assert "Created By DuckDB" in report
+
+
+def assert_iris_statistics(report: str) -> None:
+    """The same recorded bounds must be visible in both human reports."""
+    assert "sepal.length 4.3 7.9 0" in report
+    assert "variety Setosa Virginica 0" in report
 
 
 async def wait_for(predicate: Callable[[], bool], pilot: Pilot[Any]) -> None:

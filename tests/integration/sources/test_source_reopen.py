@@ -14,6 +14,7 @@ import pytest
 from textual.coordinate import Coordinate
 from textual.widgets import Static, TabbedContent
 
+from parqx.data.duckdb import literal_path
 from parqx.data.view import PageCache
 from parqx.tui.app import Parqx
 from parqx.tui.sources.tree import SourcesTree
@@ -112,7 +113,7 @@ async def test_reopening_pending_source_shares_load_and_never_resurrects_closed_
         nonlocal metadata_reads
         if (
             "parquet_schema" in query
-            and parameters[0] == str(pending)
+            and parameters[0] == literal_path(pending)
             and block.is_set()
         ):
             metadata_reads += 1
@@ -304,7 +305,7 @@ async def test_pending_failure_updates_the_explicitly_reopened_view(
     def delayed_metadata(
         connection: duckdb.DuckDBPyConnection, query: str, parameters: Any = None
     ) -> duckdb.DuckDBPyConnection:
-        if "parquet_schema" in query and parameters[0] == str(failed):
+        if "parquet_schema" in query and parameters[0] == literal_path(failed):
             started.set()
             assert release.wait(timeout=15)
         return execute(connection, query, parameters)

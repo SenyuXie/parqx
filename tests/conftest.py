@@ -1,10 +1,30 @@
 """Shared test fixtures."""
 
+from decimal import Decimal
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+
+from tests.parquet_footer import rewrite_footer
+
+
+@pytest.fixture
+def iris_parquet() -> Path:
+    """Return the bundled DuckDB-written file with known footer values."""
+    return Path(__file__).resolve().parents[1] / "data" / "iris.parquet"
+
+
+@pytest.fixture
+def empty_parquet(tmp_path: Path) -> Path:
+    """Three top-level fields, four leaves and no rows."""
+    path = tmp_path / "empty.parquet"
+    table = pa.table(
+        {"id": [1], "profile": [{"name": "Ada", "active": True}], "note": ["text"]}
+    )
+    pq.write_table(table.slice(0, 0), path)
+    return path
 
 
 @pytest.fixture
@@ -23,4 +43,61 @@ def small_parquet(tmp_path: Path) -> Path:
         }
     )
     pq.write_table(table, path)
+    return path
+
+
+@pytest.fixture
+def grouped_parquet(tmp_path: Path) -> Path:
+    """Six row groups with mixed compression and a shorter last group."""
+    path = tmp_path / "groups.parquet"
+    table = pa.table({"n": range(100), "name": [f"row-{i}" for i in range(100)]})
+    pq.write_table(
+        table, path, row_group_size=17, compression={"n": "snappy", "name": "gzip"}
+    )
+    return path
+
+
+@pytest.fixture
+def entries_parquet(tmp_path: Path) -> Path:
+    """File-level entries with duplicate keys, missing, binary and long values."""
+    path = tmp_path / "entries.parquet"
+    entries: list[tuple[str | bytes, str | bytes]] = [
+        ("tag", "first"),
+        ("tag", "second"),
+        ("empty", ""),
+        ("missing", ""),
+        ("00ff", "00ff"),
+        (b"\x00\xff", b"\x00\xff"),
+        ("json", '{"count": 2}'),
+        *(("part", str(i)) for i in range(20)),
+        ("notes", "[bold]你好[/bold]\n\x1b[31m" + "Ω" * 2500 + "\nEND OF NOTES"),
+    ]
+    pq.write_table(pa.table({"id": [1]}, metadata=entries), path)
+
+    # PyArrow always writes a value. Remove the empty binary field (0x18 0x00)
+    # from just the "missing" entry.
+    rewrite_footer(path, {b"missing\x18\x00": b"missing"})
+    return path
+
+
+@pytest.fixture
+def statistics_parquet(tmp_path: Path) -> Path:
+    """Stored precision, dotted and nested names, and two forms of missing statistics."""
+    path = tmp_path / "statistics.parquet"
+    table = pa.table(
+        {
+            "unbounded": [float("nan")],
+            "omitted": [3],
+            "amount": pa.array([Decimal("12.00")], type=pa.decimal128(9, 2)),
+            "clock": pa.array([12_345_123_456_789], type=pa.time64("ns")),
+            "instant": pa.array([12_345_123_456_789], type=pa.timestamp("ns")),
+            "sepal.length": [1],
+            "sepal": [{"length": 2}],
+        }
+    )
+    pq.write_table(
+        table,
+        path,
+        write_statistics=["unbounded", "amount", "clock", "instant", "sepal.length"],
+    )
     return path

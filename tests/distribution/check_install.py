@@ -17,12 +17,16 @@ dependencies. Do not import pytest or any other dev-only package here.
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
+import sys
 import tomllib
 from importlib import metadata, resources
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import orjson
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -38,9 +42,15 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.config",
     "parqx.data",
     "parqx.data.duckdb",
+    "parqx.data.key_value",
+    "parqx.data.metadata",
     "parqx.data.parquet",
+    "parqx.data.row_groups",
+    "parqx.data.schema",
     "parqx.data.view",
     "parqx.logger",
+    "parqx.metadata_json",
+    "parqx.metadata_report",
     "parqx.query",
     "parqx.tui.app",
     "parqx.tui.cell_formatter",
@@ -49,6 +59,8 @@ EXPECTED_MODULES: tuple[str, ...] = (
     "parqx.tui.query.delivery",
     "parqx.tui.query.workspace",
     "parqx.tui.sources",
+    "parqx.tui.sources.metadata",
+    "parqx.tui.sources.metadata_list",
     "parqx.tui.sources.pane",
     "parqx.tui.sources.read_schedule",
     "parqx.tui.sources.tree",
@@ -95,20 +107,71 @@ def check_py_typed_marker() -> None:
     print("OK: py.typed marker is bundled")
 
 
-def check_cli_entry_point() -> None:
-    """The console script declared in `[project.scripts]` must launch.
+def check_cli_entry_points() -> None:
+    """Exercise the installed console script and module outside the source tree."""
+    sample = Path(__file__).resolve().parents[2] / "data" / "iris.parquet"
+    with TemporaryDirectory(prefix="parqx-cli-smoke-") as directory:
+        shutil.copyfile(sample, Path(directory) / sample.name)
+        env = {
+            **os.environ,
+            "HOME": directory,
+            "USERPROFILE": directory,
+            "COLUMNS": "100",
+            "TERM": "dumb",
+            "PYTHONIOENCODING": "utf-8",
+        }
 
-    Calling `python -m parqx` would mask a broken entry-point declaration,
-    so invoke the installed `parqx` executable directly.
-    """
-    result = subprocess.run(
-        ["parqx", "--version"], capture_output=True, text=True, check=True
+        def run(*command: str) -> str:
+            result = subprocess.run(
+                command,
+                cwd=directory,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                encoding="utf-8",
+                check=True,
+                timeout=30,
+            )
+            assert result.stderr == "", (command, result.stderr)
+            return result.stdout.strip()
+
+        for entry in (["parqx"], [sys.executable, "-m", "parqx"]):
+            assert run(*entry, "--version") == f"parqx {metadata.version('parqx')}"
+            help_text = run(*entry, "--help")
+            assert "metadata" in help_text.partition("Commands")[2], help_text
+            assert "--full" in run(*entry, "metadata", "--help")
+            report = run(*entry, "metadata", sample.name)
+            for expected in (
+                sample.name,
+                "Overview",
+                "DuckDB",
+                "150",
+                "Schema",
+                "sepal.length",
+                "Row Groups",
+                "SNAPPY",
+                "No key-value metadata.",
+            ):
+                assert expected in report, report
+            output = run(*entry, "metadata", "-o", "json", sample.name)
+            assert output == run(
+                *entry, "metadata", "--full", "--output", "json", sample.name
+            )
+            (iris,) = orjson.loads(output)
+            assert iris["file"] == sample.name
+            assert iris["num_rows"] == 150
+            (group,) = iris["row_groups"]
+            assert group["compressed_size_bytes"] == 1885
+            assert group["compression"] == "SNAPPY"
+            assert group["columns"][0]["path"] == ["sepal.length"]
+            assert group["columns"][-1]["statistics"] == {
+                "min": "Setosa",
+                "max": "Virginica",
+                "null_count": 0,
+            }
+    print(
+        "OK: both CLI entry points display help, version and Iris table and JSON reports"
     )
-    out = result.stdout.strip()
-    assert out == f"parqx {metadata.version('parqx')}", (
-        f"unexpected CLI output: {out!r}"
-    )
-    print(f"OK: CLI entry point: {out}")
 
 
 def check_parquet_browsing() -> None:
@@ -168,7 +231,7 @@ def main() -> None:
     check_imports()
     check_version_metadata()
     check_py_typed_marker()
-    check_cli_entry_point()
+    check_cli_entry_points()
     check_parquet_browsing()
     check_multi_source_query()
     print("All smoke checks passed.")

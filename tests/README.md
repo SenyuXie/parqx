@@ -84,9 +84,43 @@ mounted integration tests.
 
 `data.duckdb` provides shared connection setup and bounded Arrow
 previews, including private batch budgeting and compaction helpers.
+`data.metadata` reads the stored Parquet footer for the Metadata dialog
+and CLI independently of the browsing schema. It treats the inspected path as
+a literal file so its size and footer agree. `data.schema` reconstructs the
+original path segments from child counts in file order. `data.row_groups`
+matches chunks to schema leaves by ordinal and reads their recorded bounds,
+null counts and codecs. Check group isolation, missing statistics, decimal
+scale and fractional times here. DuckDB supplies the Iris bounds, including
+`variety`. Check stored floating-point infinities separately from missing
+bounds. The reader recovers wide decimals and temporal bounds that DuckDB
+cannot represent from the compact footer. If a timestamp conversion aborts
+the query, DuckDB retries on a temporary copy of the footer with placeholder
+timestamps. Verify the original file stays unchanged, the report uses its
+stored timestamps and other columns keep one-sided bounds.
+`data.key_value` preserves ordered, repeated entries. DuckDB reports both
+absent and empty values as empty bytes, so the reader checks field presence
+in the compact Parquet footer when necessary. Verify footer values and
+unreadable data pages at this boundary.
+
+The mounted source tests use events to
+hold a footer read while dismissing Metadata, switching files or replacing the
+source. Browsing and inspection have separate pools, each bounded by
+`source_workers`. Verify that a dismissed inspection can finish without
+blocking uncached rows or changing the next dialog. Metadata lists render
+visible rows only. Opening an item formats the selection in the inspection
+pool, then uses the same incremental `ScalarReader` as the value sidebar.
+Verify navigation while formatting or indexing is paused and check
+that returning to a list restores its position. Cover live filtering at
+80 × 24 with the input focused. Verify that ancestor rows remain visible
+and the original scroll position returns after clearing a filter.
+For JSON, check the ordered schema, per-group statistics and key-value
+entries through the CLI with `orjson.loads`. Check stdout, stderr and status
+separately, including mixed batches and invalid configuration. Distribution
+checks run both installed CLI entry points.
 `data.parquet` reads file metadata and browsing windows through DuckDB;
-each request owns a short-lived connection. Paths are passed directly to DuckDB;
-callers supply paths that DuckDB can read without escaping or aliases.
+each request owns a short-lived connection. Browsing, SQL and metadata must
+open the same literal file even when its name contains glob characters
+and a sibling file matches the pattern.
 `parqx.query.execute_query` owns SQL execution, timing, source issues and errors
 on the same shared primitives. Loaded results remain native `pa.Table` objects.
 `PageCache` only holds source
