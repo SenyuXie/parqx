@@ -1,5 +1,6 @@
 """CLI argument forwarding and exit status; application behavior lives elsewhere."""
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
@@ -135,6 +136,25 @@ def test_metadata_all_failures_go_to_stderr() -> None:
     assert str(path) in result.stderr
     assert "cannot read ./missing:" in result.stderr
     assert result.stderr.count("cannot read") == 2
+
+
+@pytest.mark.parametrize(
+    "spelling", ["missing/../{name}", "{name}/../{name}", "{name}/"]
+)
+def test_metadata_invalid_path_does_not_hide_a_valid_file(
+    small_parquet: Path, spelling: str
+) -> None:
+    name = small_parquet.name
+    invalid = spelling.format(name=name)
+    if os.access(invalid, os.F_OK):
+        pytest.skip("The filesystem accepts this spelling")
+
+    result = runner.invoke(app, ["metadata", invalid, name])
+    assert result.exit_code == 1, result.output
+    assert f"cannot read {invalid}:" in result.stderr
+    assert invalid not in result.stdout
+    assert f"Metadata · {name}" in result.stdout
+    assert result.stdout.count("Overview") == 1
 
 
 def test_metadata_prints_only_the_first_spelling_of_each_file(

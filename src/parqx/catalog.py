@@ -1,5 +1,6 @@
 """Stable file identities and SQL names, independent of browsing widgets."""
 
+import os
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -82,12 +83,26 @@ class SourcePath:
     error: str | None
 
 
-def distinct_files(paths: Iterable[str | Path]) -> Iterator[SourcePath]:
-    """Keep the first occurrence of each resolved path or filesystem identity."""
+def distinct_files(
+    paths: Iterable[str | Path], *, require_existing: bool = False
+) -> Iterator[SourcePath]:
+    """Deduplicate files, deferring missing inputs to the viewer's background reads."""
     seen_paths: set[Path] = set()
     seen_files: set[tuple[int, int]] = set()
+    seen_failures: set[Path] = set()
     for supplied in paths:
         path = Path(supplied)
+        try:
+            # Path strips trailing separators and resolve() can collapse invalid '..'.
+            stat = os.stat(supplied)  # noqa: PTH116
+        except OSError as exc:
+            if require_existing:
+                failed = path.absolute()
+                if failed not in seen_failures:
+                    seen_failures.add(failed)
+                    yield SourcePath(str(supplied), failed, str(exc))
+                continue
+            stat = None
         error: str | None = None
         try:
             resolved = path.resolve()
@@ -98,17 +113,11 @@ def distinct_files(paths: Iterable[str | Path]) -> Iterator[SourcePath]:
         if resolved in seen_paths:
             continue
         seen_paths.add(resolved)
-        try:
-            stat = resolved.stat()
-        except OSError:
-            # Loading reports missing or unreadable files individually.
-            pass
-        else:
-            if stat.st_ino:
-                identity = (stat.st_dev, stat.st_ino)
-                if identity in seen_files:
-                    continue
-                seen_files.add(identity)
+        if stat is not None and stat.st_ino:
+            identity = (stat.st_dev, stat.st_ino)
+            if identity in seen_files:
+                continue
+            seen_files.add(identity)
 
         yield SourcePath(str(supplied), resolved, error)
 

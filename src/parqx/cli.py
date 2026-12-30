@@ -99,7 +99,7 @@ def report(
     settings = _settings(config, memory_limit=memory_limit, threads=threads)
     console = Console()
     failed = False
-    for source in distinct_files(paths):
+    for source in distinct_files(paths, require_existing=True):
         try:
             if source.error is not None:
                 raise OSError(source.error)
