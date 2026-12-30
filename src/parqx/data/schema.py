@@ -21,12 +21,16 @@ def _annotation(
 ) -> str | None:
     if precision is not None and scale is not None:
         return f"DECIMAL({precision}, {scale})"
-    # Older writers may only set converted_type. For integers it also gives
-    # a readable width where DuckDB's IntType prints a single byte.
+    # Older writers may only set converted_type.
     if logical is None or (logical.startswith("IntType(") and converted):
         return converted
     if logical.endswith("Type()"):
         return logical.removesuffix("Type()").upper()
+    # DuckDB prints the integer width as a single byte, even for 32 (space).
+    integer = re.fullmatch(r"IntType\(bitWidth=(.), isSigned=([01])\)", logical)
+    if integer and (width := ord(integer[1])) in (8, 16, 32, 64):
+        kind = "INT" if integer[2] == "1" else "UINT"
+        return f"{kind}_{width}"
     # DuckDB prints all three units, with <null> for each unused one.
     time = re.match(
         r"(Time|Timestamp)Type\(isAdjustedToUTC=([01]), unit=TimeUnit\("

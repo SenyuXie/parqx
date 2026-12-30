@@ -46,6 +46,30 @@ def test_precision_and_signedness_survive_type_conversion(tmp_path: Path) -> Non
     )
 
 
+def test_integer_width_and_sign_without_legacy_annotations(tmp_path: Path) -> None:
+    path = tmp_path / "integers.parquet"
+    table = pa.table(
+        {"tiny": pa.array([1], type=pa.int8()), "wide": pa.array([2], type=pa.uint64())}
+    )
+    pq.write_table(table, path, store_schema=False)
+
+    # PyArrow writes both annotations. Remove converted_type (field 6) and
+    # change the compact field delta for logicalType (field 10) from 4 to 6.
+    data = path.read_bytes()
+    start = len(data) - 8 - int.from_bytes(data[-8:-4], "little")
+    footer = data[start:-8].replace(b"tiny\x25\x1e\x4c", b"tiny\x6c", 1)
+    footer = footer.replace(b"wide\x25\x1c\x4c", b"wide\x6c", 1)
+    assert len(footer) == len(data[start:-8]) - 4
+    path.write_bytes(
+        data[:start] + footer + len(footer).to_bytes(4, "little") + b"PAR1"
+    )
+
+    assert schema_of(path) == (
+        SchemaNode(("tiny",), "INT32", "INT_8", "OPTIONAL"),
+        SchemaNode(("wide",), "INT64", "UINT_64", "OPTIONAL"),
+    )
+
+
 def test_map_repetition_and_literal_and_nested_paths(tmp_path: Path) -> None:
     path = tmp_path / "map.parquet"
     table = pa.table(
