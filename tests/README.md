@@ -96,8 +96,11 @@ unreadable data pages at this boundary. The mounted source tests use events to
 hold a footer read while dismissing Metadata, switching files or replacing the
 source. Browsing and inspection have separate pools, each bounded by
 `source_workers`. Verify that a dismissed inspection can finish without
-blocking uncached rows or changing the next dialog. Distribution checks run
-both CLI entry points.
+blocking uncached rows or changing the next dialog. Metadata lists render
+visible rows only. Opening an item uses the same incremental `ScalarReader`
+as the value sidebar. Verify navigation while indexing is paused and check
+that returning to a list restores its position. Distribution checks run both
+CLI entry points.
 `data.parquet` reads file metadata and browsing windows through DuckDB;
 each request owns a short-lived connection. Paths are passed directly to DuckDB;
 callers supply paths that DuckDB can read without escaping or aliases.

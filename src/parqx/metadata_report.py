@@ -1,9 +1,12 @@
 """Rich presentation shared by the Metadata dialog and terminal report."""
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
-from rich.console import Console
+from rich.cells import chop_cells
+from rich.console import Console, ConsoleOptions, RenderResult
 from rich.filesize import pick_unit_and_suffix
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
@@ -85,8 +88,8 @@ def _entry_text(value: str | bytes | None, *, preview: bool) -> str:
         text = separator.join(
             escape_controls(line) for line in value.replace("\r\n", "\n").split("\n")
         )
-        if text in ('""', "—") or text.startswith("binary 0x"):
-            text = f'"{text}"'
+        if text in ('""', "—") or text.startswith(("binary 0x", "text ")):
+            text = f"text {text}"
     return text + ("…" if clipped else "")
 
 
@@ -114,6 +117,21 @@ def _section_table(
     return table
 
 
+@dataclass(frozen=True, slots=True)
+class _LiteralCell:
+    """Fold by terminal cells without Rich word wrapping away significant spaces."""
+
+    value: str
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        for line in self.value.split("\n"):
+            for part in chop_cells(line, max(1, options.max_width)) or [line]:
+                yield Segment(part)
+                yield Segment.line()
+
+
 def _entry_table(entries: tuple[KeyValue, ...], full: bool) -> Table:
     table = Table(box=None, pad_edge=False, expand=True)
     for heading, ratio in zip(ENTRY_HEADINGS, (1, 2), strict=True):
@@ -121,7 +139,9 @@ def _entry_table(entries: tuple[KeyValue, ...], full: bool) -> Table:
     for entry in entries:
         table.add_row(
             *(
-                Text(cell, overflow="fold" if full else "ellipsis", no_wrap=not full)
+                _LiteralCell(cell)
+                if full
+                else Text(cell, overflow="ellipsis", no_wrap=True)
                 for cell in entry_row(entry, preview=not full)
             )
         )

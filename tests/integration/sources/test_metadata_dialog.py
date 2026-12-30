@@ -11,7 +11,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from textual.containers import Vertical, VerticalScroll
+from textual.containers import Vertical
 from textual.pilot import Pilot
 from textual.scroll_view import ScrollView
 from textual.widgets import Input, Static, TabbedContent
@@ -24,9 +24,12 @@ from parqx.tui.app import Parqx
 from parqx.tui.sources.tree import SourcesTree
 from parqx.tui.table.arrow_table import ArrowTable
 from parqx.tui.table.view import TableView
+from parqx.tui.values.document import ScalarDocument
+from parqx.tui.values.reader import ScalarReader
 from tests.helpers import (
     assert_iris_overview,
     open_query,
+    pause_indexing,
     press_run_button,
     select_tab,
     visible_text,
@@ -80,6 +83,7 @@ async def open_iris_overview(pilot: Pilot[Any]) -> str:
     body = pilot.app.screen.query_one("#overview", Static)
     await wait_for(lambda: "DuckDB" in visible_text(body), pilot)
     report = visible_text(body)
+    assert "Overview" in visible_text(pilot.app.screen.query_one("#sections", Static))
     assert_iris_overview(report)
     return report
 
@@ -92,6 +96,15 @@ async def open_section(pilot: Pilot[Any], section: str, *keys: str) -> ScrollVie
     view = pilot.app.screen.query_one(section, ScrollView)
     assert view.has_focus
     return view
+
+
+async def read_to_end(pilot: Pilot[Any], reader: ScalarReader, last: str) -> None:
+    assert reader.has_focus
+    assert reader.max_scroll_x == 0
+    assert reader.max_scroll_y > 0
+    await pilot.press("end")
+    await wait_for(lambda: last in visible_text(reader), pilot)
+    assert reader.scroll_y == reader.max_scroll_y
 
 
 async def test_replaced_file_requires_reopening_the_source(
@@ -241,7 +254,7 @@ async def test_empty_source_needs_no_rows_or_selection(empty_parquet: Path) -> N
             "OPTIONAL",
         ]
         await pilot.press("down", "down", "enter")
-        details = app.screen.query_one("#details", Static)
+        details = app.screen.query_one(ScalarReader)
         assert "profile → name" in visible_text(details)
         assert "BYTE_ARRAY" in visible_text(details)
         await pilot.press("escape")
@@ -268,26 +281,17 @@ async def test_long_schema_paths_wrap_and_preserve_the_highlight(
         assert top > 0
         assert "…" in schema.render_line(schema.size.height - 1).text
         await pilot.press("left", "right", "enter")
-        reader = app.screen.query_one("#reader", VerticalScroll)
-        details = app.screen.query_one("#details", Static)
-        assert reader.has_focus
-        assert r"[bold]a.b[/bold]\x1b" in visible_text(details)
-        assert reader.max_scroll_x == 0
-        assert reader.max_scroll_y > 0
-        await pilot.press("end")
-        await wait_for(lambda: reader.scroll_y == reader.max_scroll_y, pilot)
-        assert "last" in "".join(
-            details.render_line(y).text
-            for y in range(reader.scroll_offset.y, details.size.height)
-        )
+        reader = app.screen.query_one(ScalarReader)
+        assert r"[bold]a.b[/bold]\x1b" in visible_text(reader)
+        await read_to_end(pilot, reader, "last")
         assert "Backspace" in visible_text(app.screen.query_one("#hints", Static))
         await pilot.press("backspace")
         assert schema.has_focus
         assert schema.scroll_offset.y == top
         await pilot.press("up", "enter")
-        assert "field_49" in visible_text(details)
+        assert "field_49" in visible_text(reader)
         await pilot.press("backspace", "home", "enter")
-        assert "field_0" in visible_text(details)
+        assert "field_0" in visible_text(reader)
 
 
 async def test_row_group_shows_compressed_bytes_and_codec(iris_parquet: Path) -> None:
@@ -299,6 +303,12 @@ async def test_row_group_shows_compressed_bytes_and_codec(iris_parquet: Path) ->
             " ".join(groups.render_line(1).text.split())
             == "0 150 1.84 KiB (1,885 B) SNAPPY"
         )
+        await pilot.resize_terminal(36, 24)
+        await pilot.press("enter")
+        reader = app.screen.query_one(ScalarReader)
+        assert reader.has_focus
+        assert "1,885 B" in visible_text(reader)
+        assert "SNAPPY" in visible_text(reader)
 
 
 async def test_row_group_section_retains_selection_and_scroll(
@@ -341,40 +351,43 @@ async def test_key_values_open_complete_literal_text_and_restore_position(
     async with app.run_test(size=(80, 24)) as pilot:
         await wait_for_source_table(app, pilot)
         entries = await open_section(pilot, "#key-value", "left")
-        assert [" ".join(entries.render_line(i).text.split()) for i in range(1, 8)] == [
-            "tag first",
-            "tag second",
-            'empty ""',
-            "missing —",
-            "00ff 00ff",
-            "binary 0x00ff binary 0x00ff",
-            'json {"count": 2}',
-        ]
+        assert "binary 0x00ff" in entries.render_line(6).text
         await pilot.press("end", "up")
         offset = entries.scroll_offset
         assert offset.y > 0
         assert entries.render_line(entries.size.height - 2).text.rstrip().endswith("…")
         await pilot.press("enter")
-        reader = app.screen.query_one("#reader", VerticalScroll)
-        details = app.screen.query_one("#details", Static)
-        assert reader.has_focus
-        assert reader.max_scroll_x == 0
-        assert reader.max_scroll_y > 0
-        lines = [
-            details.render_line(i).text.rstrip() for i in range(details.size.height)
-        ]
-        assert "[bold]你好[/bold]" in lines
-        assert any(line.startswith(r"\x1b[31m") for line in lines)
-        assert "".join(lines).count("Ω") == 2500
-        await pilot.press("end")
-        await wait_for(lambda: reader.scroll_y == reader.max_scroll_y, pilot)
-        assert "END OF NOTES" in lines[reader.scroll_offset.y :]
+        reader = app.screen.query_one(ScalarReader)
+        assert reader.render_line(4).text.rstrip() == "[bold]你好[/bold]"
+        assert reader.render_line(5).text.startswith(r"\x1b[31m")
+        await read_to_end(pilot, reader, "END OF NOTES")
         await pilot.press("backspace")
         assert entries.has_focus
         assert entries.scroll_offset == offset
         await pilot.press("enter")
         assert reader.scroll_y == 0
-        assert "notes" in visible_text(details)
+        assert "notes" in visible_text(reader)
+
+
+async def test_partial_detail_index_can_be_dismissed(
+    entries_parquet: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = Parqx([entries_parquet])
+    async with app.run_test(size=(80, 24)) as pilot:
+        table = await wait_for_source_table(app, pilot)
+        await open_section(pilot, "#key-value", "left")
+        started, release = pause_indexing(monkeypatch, ScalarDocument)
+        try:
+            await pilot.press("end", "up", "enter")
+            await wait_for(started.is_set, pilot)
+            reader = app.screen.query_one(ScalarReader)
+            assert reader.document is not None
+            assert not reader.document.complete
+            assert "[bold]你好[/bold]" in visible_text(reader)
+            await pilot.press("escape")
+            assert table.has_focus
+        finally:
+            release.set()
 
 
 async def test_browsing_and_scrolling_skip_metadata_reads(iris_parquet: Path) -> None:

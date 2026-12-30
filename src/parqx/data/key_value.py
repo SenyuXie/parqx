@@ -2,10 +2,26 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import IntEnum
 from pathlib import Path
 from typing import BinaryIO
 
 import duckdb
+
+
+class _CompactType(IntEnum):
+    """Thrift compact wire types used in the Parquet footer."""
+
+    TRUE = 1
+    FALSE = 2
+    BYTE = 3
+    I16 = 4
+    I32 = 5
+    I64 = 6
+    DOUBLE = 7
+    BINARY = 8
+    LIST = 9
+    STRUCT = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,8 +71,8 @@ def _missing_values(path: Path, count: int) -> set[int]:
         file.seek(start)
         for field, kind in _fields(file):
             # FileMetaData.key_value_metadata is field 5, a list of structs.
-            if (field, kind) == (5, 9):
-                if _list_header(file) != (count, 12):
+            if (field, kind) == (5, _CompactType.LIST):
+                if _list_header(file) != (count, _CompactType.STRUCT):
                     break
                 missing = {i for i in range(count) if not _has_value(file)}
                 if file.tell() <= end:
@@ -117,24 +133,24 @@ def _skip(file: BinaryIO, kind: int, depth: int = 0) -> None:
     if depth > 64:
         raise ValueError("Excessive nesting in Parquet footer")
     match kind:
-        case 1 | 2:  # Boolean fields are encoded in the header.
+        case _CompactType.TRUE | _CompactType.FALSE:
             return
-        case 3:
+        case _CompactType.BYTE:
             file.seek(1, 1)
-        case 4 | 5 | 6:
+        case _CompactType.I16 | _CompactType.I32 | _CompactType.I64:
             _varint(file)
-        case 7:
+        case _CompactType.DOUBLE:
             file.seek(8, 1)
-        case 8:  # String or binary
+        case _CompactType.BINARY:
             file.seek(_varint(file, 31), 1)
-        case 9:  # List
+        case _CompactType.LIST:
             count, item = _list_header(file)
-            if item in (1, 2, 3):
+            if item in (_CompactType.TRUE, _CompactType.FALSE, _CompactType.BYTE):
                 file.seek(count, 1)
             else:
                 for _ in range(count):
                     _skip(file, item, depth + 1)
-        case 12:  # Struct
+        case _CompactType.STRUCT:
             for _, item in _fields(file):
                 _skip(file, item, depth + 1)
         case _:

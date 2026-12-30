@@ -45,12 +45,14 @@ same position in the list.
 
 **Row Groups** lists each zero-based group number, row count, compressed size
 and compression codec. The size includes all compressed column chunks in the
-group. `Mixed` means the chunks use different codecs.
+group. `Mixed` means the chunks use different codecs. Press `Enter` to read
+the complete summary in a narrow window.
 
 **Key-Value** previews file metadata in its original order, including duplicate
 keys and entries added by the writer. Press `Enter` to read a complete entry.
 An ellipsis marks a shortened preview. Empty text appears as `""`, a missing
 value as `—`, and binary keys or values as `binary 0x` followed by hex digits.
+The `text` prefix distinguishes literal strings that resemble these markers.
 
 You can close Metadata while it loads. If a read fails, press `Esc` and then
 `m` to try again. If the file has changed, close its tab and reopen it from

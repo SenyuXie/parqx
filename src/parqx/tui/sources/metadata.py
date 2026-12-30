@@ -4,6 +4,7 @@ import asyncio
 from concurrent.futures import Executor
 from typing import ClassVar
 
+import pyarrow as pa
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
@@ -28,6 +29,35 @@ from parqx.metadata_report import (
 )
 from parqx.tui.cell_formatter import escape_controls
 from parqx.tui.sources.metadata_list import MetadataList
+from parqx.tui.values.reader import ScalarReader
+
+
+def _field_details(field: SchemaNode) -> str:
+    path = " → ".join(escape_controls(name) for name in field.path)
+    _, physical, logical, repetition = schema_row(field)
+    return (
+        f"Path\n{path}\n\nPhysical    {physical}\n"
+        f"Logical     {logical}\nRepetition  {repetition}"
+    )
+
+
+def _entry_details(entry: KeyValue) -> str:
+    key, value = entry_row(entry, preview=False)
+    return f"Key\n{key}\n\nValue\n{value}"
+
+
+def _group_details(group: RowGroup) -> str:
+    number, rows, size, codec = group_row(group)
+    return f"Group {number}\nRows {rows}\nCompressed size\n{size}\nCompression {codec}"
+
+
+class MetadataDetails(ScalarReader):
+    """Index detail lines in cancellable batches using the value reader."""
+
+    def on_resize(self) -> None:
+        """Keep text inside the viewport even when a scrollbar appears."""
+        if self.size.width:
+            self.reflow(max(1, self.size.width - self.styles.scrollbar_size_vertical))
 
 
 class MetadataDialog(ModalScreen[None]):
@@ -75,13 +105,26 @@ class MetadataDialog(ModalScreen[None]):
         self._body = Static("Loading metadata…", id="overview", markup=False)
         self._summary = VerticalScroll(self._body, id="summary")
         self._schema = MetadataList[SchemaNode](
-            "schema", SCHEMA_HEADINGS, (35, 22, 25, 18), schema_row
+            "schema",
+            SCHEMA_HEADINGS,
+            (35, 22, 25, 18),
+            schema_row,
+            format_details=_field_details,
         )
         self._groups = MetadataList[RowGroup](
-            "row-groups", GROUP_HEADINGS, (10, 19, 49, 22), group_row
+            "row-groups",
+            GROUP_HEADINGS,
+            (10, 19, 49, 22),
+            group_row,
+            format_details=_group_details,
         )
         self._entries = MetadataList[KeyValue](
-            "key-value", ENTRY_HEADINGS, (1, 2), entry_row, empty_message=NO_ENTRIES
+            "key-value",
+            ENTRY_HEADINGS,
+            (1, 2),
+            entry_row,
+            format_details=_entry_details,
+            empty_message=NO_ENTRIES,
         )
         self._sections = (
             ("Overview", self._summary),
@@ -92,8 +135,8 @@ class MetadataDialog(ModalScreen[None]):
         self._index = 0
         self._tabs = Static(id="sections")
         self._hints = Static("Esc Close", id="hints")
-        self._details = Static(id="details", markup=False)
-        self._reader = VerticalScroll(self._details, id="reader")
+        self._reader = MetadataDetails(classes="metadata-details")
+        self._reader.id = "reader"
         self._switcher = ContentSwitcher(
             *(view for _, view in self._sections), self._reader, initial="summary"
         )
@@ -123,6 +166,7 @@ class MetadataDialog(ModalScreen[None]):
             self._body.update(f"Read error: {escape_controls(reason)}")
         else:
             table = overview_table(metadata)
+            table.title = None
             table.expand = True
             self._body.update(table)
             self._schema.load(metadata.schema)
@@ -143,29 +187,24 @@ class MetadataDialog(ModalScreen[None]):
             tabs.append("  ")
         self._tabs.update(tabs)
         hints = "← → Sections    ↑ ↓ Move"
-        if view is self._schema or (
-            view is self._entries and self._entries.selected is not None
-        ):
+        if isinstance(view, MetadataList) and view.has_details:
             hints += "    Enter Details"
         self._hints.update(hints + "    Esc Close")
+        self._reader.clear()
         self._switcher.current = view.id
         view.focus(scroll_visible=False)
 
     def action_details(self) -> None:
-        """Format the selected field or entry only when opened."""
+        """Format only the item the user has opened."""
         view = self._switcher.visible_content
-        if view is self._schema and (field := self._schema.selected) is not None:
-            path = " → ".join(escape_controls(name) for name in field.path)
-            _, physical, logical, repetition = schema_row(field)
-            text = f"Path\n{path}\n\nPhysical    {physical}\nLogical     {logical}\nRepetition  {repetition}"
-        elif view is self._entries and (entry := self._entries.selected) is not None:
-            key, value = entry_row(entry, preview=False)
-            text = f"Key\n{key}\n\nValue\n{value}"
-        else:
+        if not isinstance(view, MetadataList) or (text := view.details()) is None:
             return
-        self._details.update(text)
         self._switcher.current = self._reader.id
-        self._reader.scroll_home(animate=False)
+        width = (
+            self._switcher.content_size.width
+            - self._reader.styles.scrollbar_size_vertical
+        )
+        self._reader.show(pa.scalar(text), width=max(1, width))
         self._reader.focus(scroll_visible=False)
         self._hints.update("← → Sections    ↑ ↓ Scroll    Backspace Back    Esc Close")
 

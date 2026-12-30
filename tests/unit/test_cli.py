@@ -66,6 +66,7 @@ def test_metadata_prints_the_stored_overview_without_starting_the_app(
     assert result.stderr == ""
     report = " ".join(unstyle(result.stdout).split())
     assert "iris.parquet" in report
+    assert "Overview" in report
     assert_iris_overview(report)
     assert "Row Groups" in report
     assert "0 150 1.84 KiB (1,885 B) SNAPPY" in report
@@ -107,6 +108,29 @@ def test_full_metadata_wraps_complete_entries_as_literal_text(
     assert "…" not in section
     assert 'json {"count": 2}' in " ".join(section.split())
     assert "binary 0x00ff binary 0x00ff" in " ".join(section.split())
+
+
+def test_full_metadata_preserves_whitespace_and_literal_markers() -> None:
+    path = Path("literal.parquet")
+    literal = '{"value":"a' + " " * 101 + 'b"}'
+    pq.write_table(
+        pa.table(
+            {"n": [1]},
+            metadata={"dash": "—", "quoted": '"—"', "quotes": '""', "literal": literal},
+        ),
+        path,
+    )
+    result = runner.invoke(app, ["metadata", "--full", str(path)])
+    assert result.exit_code == 0, result.output
+    section = result.stdout.partition("Key-Value")[2]
+    lines = section.strip().splitlines()
+    start = lines[0].index("Value")
+    assert [line[start:].rstrip() for line in lines[1:4]] == [
+        "text —",
+        '"—"',
+        'text ""',
+    ]
+    assert literal in "".join(line[start:] for line in lines[4:])
 
 
 @pytest.mark.parametrize("options", [[], ["--full"]])
