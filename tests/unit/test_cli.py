@@ -95,6 +95,35 @@ def test_full_report_preserves_line_breaks_in_column_bounds() -> None:
     assert lines[row + 1] == ["[bold]b", r"x\x1b[31m"]
 
 
+def test_full_report_preserves_spaces_in_wrapped_fields_and_bounds() -> None:
+    path = Path("spaces.parquet")
+    field = "A" + " " * 100 + "Z"
+    lower = "B" + " " * 100 + "X"
+    upper = "C" + " " * 100 + "Y"
+    pq.write_table(pa.table({field: [lower, upper]}), path)
+    result = runner.invoke(
+        app, ["metadata", "--full", str(path)], env={"COLUMNS": "80"}
+    )
+    assert result.exit_code == 0, result.output
+
+    def cell(section: str, heading: str, following: str) -> str:
+        # Join the wrapped lines, excluding the two spaces between columns.
+        header, *rows = section.strip().splitlines()
+        start = header.index(heading)
+        stop = header.index(following) - 2
+        return "".join(row[start:stop] for row in rows).rstrip()
+
+    report = unstyle(result.stdout)
+    schema = report.partition("Schema")[2].partition("Row Groups")[0]
+    stats = report.partition("Column Statistics · Row Group 0")[2].partition(
+        "Key-Value"
+    )[0]
+    assert cell(schema, "Field", "Physical") == field
+    assert cell(stats, "Field path", "Min") == field
+    assert cell(stats, "Min", "Max") == lower
+    assert cell(stats, "Max", "Null Count") == upper
+
+
 def test_metadata_previews_ordered_entries_on_one_line(entries_parquet: Path) -> None:
     result = runner.invoke(app, ["metadata", entries_parquet.name])
     assert result.exit_code == 0, result.output

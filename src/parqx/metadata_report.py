@@ -3,9 +3,10 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from rich.cells import chop_cells
+from rich.cells import cell_len, chop_cells
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.filesize import pick_unit_and_suffix
+from rich.measure import Measurement
 from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
@@ -127,7 +128,12 @@ def _section_table(
     for index, heading in enumerate(headings):
         table.add_column(heading, justify="right" if index in numeric else "left")
     for row in rows:
-        table.add_row(*(Text(cell, overflow="fold") for cell in row))
+        table.add_row(
+            *(
+                Text(cell, overflow="fold") if index in numeric else _LiteralCell(cell)
+                for index, cell in enumerate(row)
+            )
+        )
     return table
 
 
@@ -136,6 +142,11 @@ class _LiteralCell:
     """Fold by terminal cells without Rich word wrapping away significant spaces."""
 
     value: str
+
+    def __rich_measure__(
+        self, console: Console, options: ConsoleOptions
+    ) -> Measurement:
+        return Measurement(0, max(map(cell_len, self.value.split("\n"))))
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
